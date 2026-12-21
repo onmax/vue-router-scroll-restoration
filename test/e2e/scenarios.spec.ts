@@ -48,6 +48,16 @@ async function navigate(page: Page, name: string, text: string) {
   await expect(page.locator(title)).toHaveText(text)
 }
 
+async function goBackTo(page: Page, text: string) {
+  await page.goBack()
+  await expect(page.locator(title)).toHaveText(text)
+}
+
+async function goForwardTo(page: Page, text: string) {
+  await page.goForward()
+  await expect(page.locator(title)).toHaveText(text)
+}
+
 async function lateContentArrived(page: Page) {
   await expect(page.getByTestId('late-count')).toHaveText('120')
   await page.waitForTimeout(200)
@@ -66,12 +76,15 @@ async function countFrames(page: Page) {
   })
 }
 
-async function restoreLong(page: Page) {
+async function leaveLong(page: Page) {
   await open(page, '/long', 'Long')
   await scrollTo(page, 1200)
   await navigate(page, 'other', 'Other')
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Long')
+}
+
+async function restoreLong(page: Page) {
+  await leaveLong(page)
+  await goBackTo(page, 'Long')
   await expectTop(page, 1200)
 }
 
@@ -85,8 +98,7 @@ async function beginLateRestore(page: Page) {
   await lateContentArrived(page)
   await scrollTo(page, 3500)
   await navigate(page, 'other', 'Other')
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Late')
+  await goBackTo(page, 'Late')
 }
 
 test.beforeEach(async ({ page }) => {
@@ -134,40 +146,27 @@ test.afterEach(async ({ page }, info) => {
 })
 
 test('1. push starts at the top', async ({ page }) => {
-  await open(page, '/long', 'Long')
-  await scrollTo(page, 1200)
-  await navigate(page, 'other', 'Other')
+  await leaveLong(page)
   await expectTop(page, 0)
 })
 
 test('1. a link to a page visited before starts at the top', async ({ page }) => {
-  await open(page, '/long', 'Long')
-  await scrollTo(page, 1200)
-  await navigate(page, 'other', 'Other')
+  await leaveLong(page)
   await navigate(page, 'long', 'Long')
   await expectTop(page, 0)
 })
 
 test('2. back restores', async ({ page }) => {
-  await open(page, '/long', 'Long')
-  await scrollTo(page, 1200)
-  await navigate(page, 'other', 'Other')
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Long')
-  await expectTop(page, 1200)
+  await restoreLong(page)
 })
 
 test('3. forward restores', async ({ page }) => {
-  await open(page, '/long', 'Long')
-  await scrollTo(page, 1200)
-  await navigate(page, 'other', 'Other')
+  await leaveLong(page)
   await expectTop(page, 0)
   await scrollTo(page, 700)
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Long')
+  await goBackTo(page, 'Long')
   await expectTop(page, 1200)
-  await page.goForward()
-  await expect(page.locator(title)).toHaveText('Other')
+  await goForwardTo(page, 'Other')
   await expectTop(page, 700)
 })
 
@@ -182,8 +181,7 @@ test('4. content that moves the saved position without changing the height resto
   await expect(page.getByTestId('shift-shown')).toBeAttached()
   await scrollTo(page, 1500)
   await navigate(page, 'other', 'Other')
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Shift')
+  await goBackTo(page, 'Shift')
   await expect(page.getByTestId('shift-shown')).toBeAttached()
   await page.waitForTimeout(300)
   await expectTop(page, 1500)
@@ -195,8 +193,7 @@ test('4. a page that shrinks while it reloads restores once it grows back', asyn
   const bottom = await page.locator(root).evaluate(el => el.scrollHeight - el.clientHeight)
   await scrollTo(page, bottom)
   await navigate(page, 'other', 'Other')
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Shrink')
+  await goBackTo(page, 'Shrink')
   await expect(page.getByTestId('shrink-done')).toBeAttached()
   await expectTop(page, bottom)
 })
@@ -245,8 +242,7 @@ test('5. async page restores after Suspense renders', async ({ page }) => {
   await open(page, '/async', 'Async')
   await scrollTo(page, 1700)
   await navigate(page, 'other', 'Other')
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Async')
+  await goBackTo(page, 'Async')
   await expectTop(page, 1700)
 })
 
@@ -324,18 +320,15 @@ for (const ending of ['input', 'navigation', 'timeout']) {
     })
     await scrollTo(page, 1200)
     await navigate(page, 'other', 'Other')
-    await page.goBack()
-    await expect(page.locator(title)).toHaveText('Long')
+    await goBackTo(page, 'Long')
     await expectTop(page, 1200)
     const anchoring = () => page.locator(root).evaluate(el => (el as HTMLElement).style.overflowAnchor)
     await expect.poll(anchoring).toBe('none')
 
     if (ending === 'input')
       await page.locator(root).dispatchEvent('wheel')
-    else if (ending === 'navigation') {
-      await page.goForward()
-      await expect(page.locator(title)).toHaveText('Other')
-    }
+    else if (ending === 'navigation')
+      await goForwardTo(page, 'Other')
 
     await expect.poll(anchoring).toBe('auto')
   })
@@ -418,8 +411,7 @@ test('10. window and element containers restore independently', async ({ page })
   await expect.poll(() => page.evaluate(() => Math.abs(window.scrollY))).toBeLessThanOrEqual(1)
   await scrollTo(page, 600)
   await page.evaluate(() => window.scrollTo(0, 150))
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Inner')
+  await goBackTo(page, 'Inner')
   await expectTop(page, 400)
   await expect.poll(() => page.getByTestId('inner').evaluate(el => Math.abs(el.scrollTop - 700))).toBeLessThanOrEqual(1)
   await expect.poll(() => page.evaluate(() => Math.abs(window.scrollY - 300))).toBeLessThanOrEqual(1)
@@ -432,8 +424,7 @@ test('10. a scroll by the app on the window during a restore keeps its position 
   await expect.poll(() => page.evaluate(() => Math.abs(window.scrollY - 300))).toBeLessThanOrEqual(1)
   await navigate(page, 'other', 'Other')
   await expect.poll(() => page.evaluate(() => Math.abs(window.scrollY))).toBeLessThanOrEqual(1)
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Long')
+  await goBackTo(page, 'Long')
   await expect.poll(() => page.evaluate(() => Math.abs(window.scrollY - 300))).toBeLessThanOrEqual(1)
   await page.evaluate(() => window.scrollTo(0, 100))
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
@@ -453,8 +444,7 @@ test('10. a selector that matches several elements keeps the first', async ({ pa
     document.querySelector<HTMLElement>('[data-testid="twin"]')!.scrollTop = 200
   })
   await navigate(page, 'other', 'Other')
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Long')
+  await goBackTo(page, 'Long')
   await expectTop(page, 1500)
   // production builds drop the development warning
   expect(warnings.filter(text => text.includes('vue-router-scroll-restoration'))).toEqual([])
@@ -487,8 +477,7 @@ test('11. a route-created container restores after remount', async ({ page }) =>
   await expect.poll(() => page.getByTestId('inner').evaluate(el => Math.abs(el.scrollTop - 1350))).toBeLessThanOrEqual(1)
   await navigate(page, 'other', 'Other')
   await expect(page.getByTestId('inner')).toHaveCount(0)
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Inner')
+  await goBackTo(page, 'Inner')
   await expect(page.getByTestId('inner')).not.toHaveAttribute('data-original-container', 'true')
   await expect.poll(() => page.getByTestId('inner').evaluate(el => Math.abs(el.scrollTop - 1350))).toBeLessThanOrEqual(1)
 })
@@ -515,14 +504,11 @@ test('12. restores a history snapshot persisted by the previous runtime', async 
 })
 
 test('12. a fresh load after Back starts at the top', async ({ page }) => {
-  await open(page, '/long', 'Long')
-  await scrollTo(page, 1200)
-  await navigate(page, 'other', 'Other')
+  await leaveLong(page)
   // Nuxt scrolls the new page to the top a frame after its title shows
   await page.waitForTimeout(200)
   await scrollTo(page, 2000)
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Long')
+  await goBackTo(page, 'Long')
   await expectTop(page, 1200)
   // The new entry takes the index of the Other entry it prunes; Other's snapshot isn't its own
   await open(page, '/late', 'Late')
@@ -549,8 +535,7 @@ test('14. hidden overview restores on Back and the in-page push link', async ({ 
   await expect(page.locator(title)).toHaveText('Item 28')
   await expect(page.getByTestId('overview')).toBeHidden()
   await expectTop(page, 0, true)
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Items')
+  await goBackTo(page, 'Items')
   await expectTop(page, 1200, true)
   await expect(page.getByTestId('overview')).toHaveAttribute('data-original-overview', 'true')
   await page.getByTestId('overview').getByTestId('row-28').getByRole('link').click()
@@ -586,11 +571,9 @@ test('15. blocked and redirected navigations preserve the right entries', async 
   await expect(page).toHaveURL(/\/other$/)
   await expectTop(page, 0)
   await scrollTo(page, 700)
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Long')
+  await goBackTo(page, 'Long')
   await expectTop(page, 1400)
-  await page.goForward()
-  await expect(page.locator(title)).toHaveText('Other')
+  await goForwardTo(page, 'Other')
   await expectTop(page, 700)
 })
 
@@ -598,8 +581,7 @@ test('17. Back to a page with a transition from a page without one restores', as
   await open(page, '/fade', 'Fade')
   await scrollTo(page, 1500)
   await navigate(page, 'other', 'Other')
-  await page.goBack()
-  await expect(page.locator(title)).toHaveText('Fade')
+  await goBackTo(page, 'Fade')
   await expectTop(page, 1500)
 })
 
@@ -625,8 +607,7 @@ test('16. SSR renders HTML and navigates without hydration warnings', async ({ p
     expect(html).toContain('data-testid="row-20"')
     await open(page, path, heading)
     await navigate(page, 'other', 'Other')
-    await page.goBack()
-    await expect(page.locator(title)).toHaveText(heading)
+    await goBackTo(page, heading)
   }
   await page.waitForTimeout(200)
   expect(problems).toEqual([])
