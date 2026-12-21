@@ -1,4 +1,5 @@
-import { addPlugin, addTemplate, createResolver, defineNuxtModule } from '@nuxt/kit'
+import type { NuxtModule } from 'nuxt/schema'
+import { addPlugin, addTemplate, addTypeTemplate, createResolver, defineNuxtModule } from '@nuxt/kit'
 
 export interface ModuleOptions {
   /**
@@ -15,7 +16,7 @@ export interface ModuleOptions {
   settle: number | false
 }
 
-export default defineNuxtModule<ModuleOptions>({
+const scrollRestoration: NuxtModule<ModuleOptions, ModuleOptions, false> = defineNuxtModule<ModuleOptions>({
   meta: {
     name: 'vue-router-scroll-restoration',
     configKey: 'scrollRestoration',
@@ -39,6 +40,25 @@ export default defineNuxtModule<ModuleOptions>({
       filename: 'scroll-restoration-options.d.mts',
       getContents: () => `declare const options: import(${JSON.stringify(resolver.resolve('./module'))}).ModuleOptions\nexport default options\n`,
     })
+    addTypeTemplate({
+      filename: 'types/scroll-restoration.d.ts',
+      getContents: () => [
+        `import type { RouteLocationNormalized } from 'vue-router'`,
+        '',
+        `declare module 'nuxt/app' {`,
+        '  interface PageMeta {',
+        '    /**',
+        '     * Shares one saved position between every visit to this route, links included, instead of',
+        '     * one per history entry. Read from the matched leaf route only, so child routes don\'t inherit it.',
+        '     */',
+        '    scrollKey?: string | ((to: RouteLocationNormalized) => string | undefined)',
+        '  }',
+        '}',
+        '',
+        'export {}',
+        '',
+      ].join('\n'),
+    })
     nuxt.options.alias['#scroll-restoration-options'] = dst
 
     // Right after Nuxt's built-in options, so an app's own `router.options` still wins
@@ -49,3 +69,5 @@ export default defineNuxtModule<ModuleOptions>({
     addPlugin({ src: resolver.resolve('./runtime/nuxt/plugin.client'), mode: 'client' })
   },
 })
+
+export default scrollRestoration

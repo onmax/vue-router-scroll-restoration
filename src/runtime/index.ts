@@ -34,6 +34,11 @@ declare module 'vue-router' {
      * one per history entry. Read from the matched leaf route only, so child routes don't inherit it.
      */
     scrollKey?: string | ((to: RouteLocationNormalized) => string | undefined)
+    /**
+     * Set to `false` (or a function returning `false`) to leave the scroll position alone when
+     * navigating to this route.
+     */
+    scrollToTop?: boolean | ((to: RouteLocationNormalizedLoaded, from: RouteLocationNormalizedLoaded) => boolean)
   }
 }
 
@@ -79,8 +84,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
 
     if (samePlace(to, from))
       return
-    const scrollToTop = to.meta.scrollToTop as boolean | ((to: RouteLocationNormalized, from: RouteLocationNormalized) => boolean) | undefined
-    if ((typeof scrollToTop === 'function' ? scrollToTop(to, from) : scrollToTop) === false)
+    const scrollToTop = to.meta.scrollToTop
+    // SAFETY: Both currentRoute and successful afterEach navigations have resolved lazy route components.
+    if ((typeof scrollToTop === 'function' ? scrollToTop(to as RouteLocationNormalizedLoaded, from) : scrollToTop) === false)
       return
 
     // a new entry has nothing saved; a replaced one holds the page it replaced
