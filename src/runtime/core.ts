@@ -85,6 +85,7 @@ export function restoreScroll(
         position,
         applied: { left: element.scrollLeft, top: element.scrollTop },
         height: element.scrollHeight,
+        width: element.scrollWidth,
         shortened: false,
         released: false,
       }
@@ -116,9 +117,10 @@ export function restoreScroll(
     pending = undefined
     for (const item of settling) {
       const { element, position } = item
-      const resized = element.scrollHeight !== item.height
+      const resized = element.scrollHeight !== item.height || element.scrollWidth !== item.width
       const shortened = item.shortened
       item.height = element.scrollHeight
+      item.width = element.scrollWidth
       item.shortened = false
       if (item.released || reached(element, position))
         continue
