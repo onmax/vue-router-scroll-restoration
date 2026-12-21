@@ -1,3 +1,4 @@
+import type { NuxtModule } from 'nuxt/schema'
 import { addPlugin, addTemplate, addTypeTemplate, createResolver, defineNuxtModule } from '@nuxt/kit'
 
 export interface ModuleOptions {
@@ -15,7 +16,7 @@ export interface ModuleOptions {
   settle: number | false
 }
 
-export default defineNuxtModule<ModuleOptions>({
+const scrollRestoration: NuxtModule<ModuleOptions, ModuleOptions, false> = defineNuxtModule<ModuleOptions>({
   meta: {
     name: 'vue-router-scroll-restoration',
     configKey: 'scrollRestoration',
@@ -68,3 +69,5 @@ export default defineNuxtModule<ModuleOptions>({
     addPlugin({ src: resolver.resolve('./runtime/nuxt/plugin.client'), mode: 'client' })
   },
 })
+
+export default scrollRestoration

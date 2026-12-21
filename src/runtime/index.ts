@@ -85,6 +85,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     if (samePlace(to, from))
       return
     const scrollToTop = to.meta.scrollToTop
+    // SAFETY: Both currentRoute and successful afterEach navigations have resolved lazy route components.
     if ((typeof scrollToTop === 'function' ? scrollToTop(to as RouteLocationNormalizedLoaded, from) : scrollToTop) === false)
       return
 
