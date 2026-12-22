@@ -32,7 +32,7 @@ jobs:
       - run: pnpm lint
       # Generates .nuxt types for the module and the playground
       - run: pnpm dev:prepare
-      - run: node --test test/types.test.mjs
+      - run: node --test test/core.test.mjs test/types.test.mjs
       - run: pnpm typecheck
       - run: pnpm check:doctor
       # Builds dist and checks the packed package with publint
