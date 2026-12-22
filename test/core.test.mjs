@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findContainers, restoreScroll } from '../src/runtime/core.ts'
+import { captureScroll, CONTAINER_ATTRIBUTE, createScrollStore, findContainers, restoreScroll, WINDOW } from '../src/runtime/core.ts'
 
 test('restoreScroll keeps settling when a horizontal container grows in scrollWidth while scrollHeight stays constant', () => {
   const frames = new Map()
@@ -147,4 +147,155 @@ test('findContainers works without a global process and still warns in dev when 
     if (prevProcessDescriptor)
       Object.defineProperty(globalThis, 'process', prevProcessDescriptor)
   }
+})
+
+function withGlobals(globals, run) {
+  const previous = Object.fromEntries(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
+  Object.assign(globalThis, globals)
+  try {
+    return run()
+  }
+  finally {
+    for (const [key, descriptor] of Object.entries(previous)) {
+      delete globalThis[key]
+      if (descriptor)
+        Object.defineProperty(globalThis, key, descriptor)
+    }
+  }
+}
+
+function fakeStorage(initial = {}) {
+  const items = new Map(Object.entries(initial))
+  return {
+    items,
+    getItem: key => items.get(key) ?? null,
+    setItem: (key, value) => void items.set(key, String(value)),
+  }
+}
+
+function fakeContainer(target) {
+  return {
+    scrollLeft: 0,
+    scrollTop: 0,
+    scrollHeight: 2000,
+    scrollWidth: 2000,
+    contains: node => node === target,
+    scrollTo({ left, top }) {
+      this.scrollLeft = left
+      this.scrollTop = top
+    },
+  }
+}
+
+test('createScrollStore keeps the newest entries and counts a rewrite as new', () => {
+  withGlobals({ sessionStorage: fakeStorage() }, () => {
+    const store = createScrollStore('positions', 2)
+    const at = top => ({ window: { left: 0, top } })
+    store.set('entry:0', at(10))
+    store.set('entry:1', at(20))
+    store.set('entry:0', at(30))
+    store.set('entry:2', at(40))
+
+    assert.equal(store.get('entry:1'), undefined)
+    assert.deepEqual(store.get('entry:0'), at(30))
+    assert.deepEqual(store.get('entry:2'), at(40))
+  })
+})
+
+test('createScrollStore reads back what persist wrote, under its own storage key', () => {
+  const sessionStorage = fakeStorage()
+  withGlobals({ sessionStorage }, () => {
+    const snapshot = { 'window': { left: 0, top: 640 }, '#list': { left: 12, top: 0 } }
+    const store = createScrollStore('positions')
+    store.set('key:overview', snapshot)
+    store.set(3, { window: { left: 0, top: 5 } })
+    assert.equal(sessionStorage.items.size, 0)
+    store.persist()
+
+    assert.deepEqual([...sessionStorage.items.keys()], ['positions'])
+    const reloaded = createScrollStore('positions')
+    assert.deepEqual(reloaded.get('key:overview'), snapshot)
+    assert.deepEqual(reloaded.get(3), { window: { left: 0, top: 5 } })
+    assert.equal(createScrollStore('other').get('key:overview'), undefined)
+  })
+})
+
+test('createScrollStore starts empty and keeps working when storage is unreadable or full', () => {
+  for (const stored of ['not json', '{"entry:0":{}}', '42']) {
+    withGlobals({ sessionStorage: fakeStorage({ positions: stored }) }, () => {
+      const store = createScrollStore('positions')
+      assert.equal(store.get('entry:0'), undefined)
+      store.set('entry:0', { window: { left: 0, top: 1 } })
+      assert.deepEqual(store.get('entry:0'), { window: { left: 0, top: 1 } })
+    })
+  }
+
+  const blocked = {
+    getItem() {
+      throw new Error('SecurityError')
+    },
+    setItem() {
+      throw new Error('QuotaExceededError')
+    },
+  }
+  withGlobals({ sessionStorage: blocked }, () => {
+    const store = createScrollStore('positions')
+    store.set('entry:0', { window: { left: 0, top: 1 } })
+    assert.doesNotThrow(() => store.persist())
+    assert.deepEqual(store.get('entry:0'), { window: { left: 0, top: 1 } })
+  })
+})
+
+test('findContainers lists configured selectors first, then elements with the attribute, and captureScroll reads each', () => {
+  const page = { scrollLeft: 0, scrollTop: 300 }
+  const sidebar = { scrollLeft: 4, scrollTop: 120 }
+  const tagged = { scrollLeft: 0, scrollTop: 55, getAttribute: name => name === CONTAINER_ATTRIBUTE ? 'results' : null }
+  const document = {
+    scrollingElement: page,
+    querySelector: selector => selector === '#sidebar' ? sidebar : null,
+    querySelectorAll: selector => selector === `[${CONTAINER_ATTRIBUTE}]` ? [tagged] : [],
+  }
+  withGlobals({ document }, () => {
+    const containers = findContainers(['#sidebar', '#missing', WINDOW])
+    assert.deepEqual(containers, [
+      { id: '#sidebar', element: sidebar },
+      { id: WINDOW, element: page },
+      { id: 'results', element: tagged },
+    ])
+    assert.deepEqual(captureScroll(containers), {
+      '#sidebar': { left: 4, top: 120 },
+      'window': { left: 0, top: 300 },
+      'results': { left: 0, top: 55 },
+    })
+  })
+})
+
+test('restoreScroll applies saved positions once, sends the rest to the top and leaves a hash target to scrollIntoView', () => {
+  const scrolledIntoView = []
+  const target = { scrollIntoView: options => scrolledIntoView.push(options) }
+  const holder = Object.assign(fakeContainer(target), { scrollTop: 900 })
+  const saved = fakeContainer()
+  const unsaved = Object.assign(fakeContainer(), { scrollLeft: 30, scrollTop: 700 })
+  const containers = [
+    { id: 'window', element: holder },
+    { id: '#saved', element: saved },
+    { id: '#unsaved', element: unsaved },
+  ]
+  const snapshot = { 'window': { left: 0, top: 50 }, '#saved': { left: 8, top: 400 } }
+  const document = { getElementById: id => id === 'section-2' ? target : null }
+
+  // No timer, observer or listener exists here: a restore that only applies once must not need one.
+  withGlobals({ document }, () => {
+    restoreScroll(containers, snapshot, '#section-2', { settle: false })
+    assert.deepEqual(scrolledIntoView, [{ block: 'start' }])
+    assert.equal(holder.scrollTop, 900)
+    assert.deepEqual([saved.scrollLeft, saved.scrollTop], [8, 400])
+    assert.deepEqual([unsaved.scrollLeft, unsaved.scrollTop], [0, 0])
+
+    restoreScroll(containers, snapshot, '', { signal: AbortSignal.abort() })
+    assert.equal(holder.scrollTop, 50)
+
+    restoreScroll(containers, undefined, '')
+    assert.deepEqual([holder.scrollTop, saved.scrollLeft, saved.scrollTop], [0, 0, 0])
+  })
 })
