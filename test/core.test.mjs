@@ -130,15 +130,20 @@ test('findContainers works without a global process and still warns in dev when 
     assert.deepEqual(findContainers(['[data-slot="body"]']), [{ id: '[data-slot="body"]', element: first }])
     assert.equal(warnings.length, 0)
 
-    // Control: when process.env.NODE_ENV is non-production, duplicate selectors still warn once.
-    Object.defineProperty(globalThis, 'process', prevProcessDescriptor)
+    globalThis.process = {}
+    findContainers(['[data-slot="body"]'])
+    assert.equal(warnings.length, 0)
+
+    globalThis.process.env = { NODE_ENV: 'development' }
     assert.deepEqual(findContainers(['[data-slot="body"]']), [{ id: '[data-slot="body"]', element: first }])
+    findContainers(['[data-slot="body"]'])
     assert.equal(warnings.length, 1)
     assert.match(warnings[0], /matches 2 elements/)
   }
   finally {
     globalThis.document = prevDocument
     console.warn = prevWarn
+    delete globalThis.process
     if (prevProcessDescriptor)
       Object.defineProperty(globalThis, 'process', prevProcessDescriptor)
   }

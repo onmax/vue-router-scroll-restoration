@@ -38,7 +38,7 @@ Each numbered scenario below is one Playwright test in the playground. A scenari
 7. **New navigation wins.** Navigating while a restore is pending cancels it.
 8. **Query-only changes keep position.** Changing a filter in the query string (same path) leaves the scroll alone.
 9. **Hash.** A link to `#section` scrolls that element into view inside the container, respecting `scroll-margin-top`.
-10. **Several containers.** The window and one or more element containers are saved and restored independently, each by its own key.
+10. **Several containers.** The window and one or more element containers are saved and restored independently, each by its own key. A selector keeps its first match and warns once for multiple matches in development, even when a bundler supplies the mode without a Node global. Plain browser ESM without a mode stays silent.
 11. **Container recreated by the route.** A container rendered inside the page (not the layout) is restored after the new page mounts it.
 12. **Reload.** Reloading the page restores the container position (kept in `sessionStorage`, written on `pagehide`, never with `replaceState`). A fresh load (a typed URL, a plain link) starts at the top, even when it takes the history index of an entry that Back pruned, so the browser's navigation type decides, not the index.
 13. **Per-route control.** A route can opt out (`meta.scrollToTop: false`, as Nuxt does) or provide a function. This covers overview/child routes.
