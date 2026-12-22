@@ -30,7 +30,7 @@ export function findContainers(selectors: readonly string[]): ScrollContainer[] 
   for (const selector of selectors) {
     const element = selector === WINDOW ? document.scrollingElement : document.querySelector(selector)
     // Nuxt UI's sidebar and panels both have [data-slot="body"]: only the sidebar would be kept
-    if (process.env.NODE_ENV !== 'production' && element && selector !== WINDOW && !warned.has(selector)) {
+    if (typeof process !== 'undefined' && process.env && process.env.NODE_ENV !== 'production' && element && selector !== WINDOW && !warned.has(selector)) {
       const count = document.querySelectorAll(selector).length
       if (count > 1) {
         warned.add(selector)
