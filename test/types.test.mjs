@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import ts from 'typescript'
@@ -68,4 +69,21 @@ export const route: RouteRecordRaw = {
 `,
   )
   assert.deepEqual(invalid.map(d => d.code), [2322])
+})
+
+test('README page transitions example typechecks under strict mode', () => {
+  const readme = readFileSync(path.resolve(root, 'README.md'), 'utf8')
+  const match = readme.match(/### Page transitions[\s\S]*?```ts\n([\s\S]*?)```/)
+  assert.ok(match, 'expected a ts block under ### Page transitions in README.md')
+  const snippet = match[1]
+  const diagnostics = diagnosticsFor(
+    'playground-vue/tsconfig.json',
+    'playground-vue/__readme_transitions.ts',
+    `import { createRouter, createWebHistory } from 'vue-router'
+import { setupScrollRestoration } from '../src/runtime/index'
+const router = createRouter({ history: createWebHistory(), routes: [] })
+${snippet}
+`,
+  )
+  assert.deepEqual(diagnostics.map(d => d.code), [])
 })
