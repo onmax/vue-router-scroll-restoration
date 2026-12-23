@@ -98,7 +98,7 @@ With Vue Router alone, the default `ready` resolves on the next tick, while an o
 let entered = () => {}
 setupScrollRestoration(router, {
   containers: ['window', '[data-scroll-root]'],
-  ready: () => new Promise((resolve) => {
+  ready: () => new Promise<void>((resolve) => {
     entered = resolve
     setTimeout(resolve, 1000)
   }),
