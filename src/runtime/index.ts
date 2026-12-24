@@ -95,12 +95,13 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     if (first && !snapshot && !to.hash)
       return
 
+    const hash = (traverse || reload) && snapshot ? '' : to.hash
     const controller = restoring = new AbortController()
     // also while waiting for the page, which in Nuxt can take a while
     abortOnInput(controller)
     ready(to, from).then(() => {
       if (!controller.signal.aborted)
-        restoreScroll(findContainers(containers), snapshot, to.hash, { signal: controller.signal, settle })
+        restoreScroll(findContainers(containers), snapshot, hash, { signal: controller.signal, settle })
     })
   }
 

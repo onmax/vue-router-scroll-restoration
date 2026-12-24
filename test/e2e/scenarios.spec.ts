@@ -398,6 +398,26 @@ test('9. an encoded hash finds its element', async ({ page }) => {
   })).toBeLessThanOrEqual(1)
 })
 
+test('9. Back, Forward and reload on a hash URL restore the saved position', async ({ page }) => {
+  await open(page, '/long', 'Long')
+  await scrollTo(page, 900)
+  await navigate(page, 'hash', 'Hash')
+  await expect(page).toHaveURL(/\/hash#section-5$/)
+  await expect.poll(() => page.locator(root).evaluate(el => el.scrollTop)).toBeGreaterThan(2000)
+  await scrollTo(page, 4000)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Hash')
+  await expectTop(page, 4000)
+  await goBackTo(page, 'Long')
+  await expectTop(page, 900)
+  await goForwardTo(page, 'Hash')
+  await expectTop(page, 4000)
+  await page.reload()
+  await expect(page.locator(title)).toHaveText('Hash')
+  await expectTop(page, 4000)
+})
+
 test('10. window and element containers restore independently', async ({ page }) => {
   await open(page, '/inner', 'Inner')
   await page.addStyleTag({ content: 'html, body { height: auto; min-height: 2100px; } .layout { position: fixed; inset: 0; }' })
