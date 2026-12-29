@@ -1,3 +1,4 @@
+import type { ScrollSnapshot } from './core'
 import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import type { ComponentPublicInstance, VNode } from 'vue'
 import { isVNode, nextTick } from 'vue'
@@ -90,6 +91,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   }
 
   let previous: Element[] = []
+  let preservePending: ((captured: ScrollSnapshot) => void) | undefined
+  let stopWatching: (() => void) | undefined
   const capture = () => {
     if (currentKey === undefined)
       return
@@ -103,7 +106,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       found.push(...automatic)
       previous = found.map(container => container.element)
     }
-    store.set(currentKey, captureScroll(found))
+    const captured = captureScroll(found)
+    preservePending?.(captured)
+    store.set(currentKey, captured)
   }
 
   const navigated = (to: RouteLocationNormalized, from: RouteLocationNormalizedLoaded, traverse: boolean) => {
@@ -129,8 +134,16 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     if (first && !snapshot && !to.hash)
       return
 
-    const hash = (traverse || reload) && snapshot ? '' : to.hash
     const controller = restoring = new AbortController()
+    if (!named && snapshot) {
+      // A second traversal can arrive before ready() or Suspense resolves.
+      const pending = preservePending = (captured: ScrollSnapshot) => Object.assign(captured, snapshot)
+      controller.signal.addEventListener('abort', () => {
+        if (preservePending === pending)
+          preservePending = undefined
+      }, { once: true })
+    }
+    const hash = (traverse || reload) && snapshot ? '' : to.hash
     // also while waiting for the page, which in Nuxt can take a while
     abortOnInput(controller)
     ready(to, from).then(async () => {
@@ -144,9 +157,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
             if (scope().page)
               finish()
           })
-          const timer = setTimeout(finish, settle || 3000)
           function finish() {
-            clearTimeout(timer)
             observer.disconnect()
             signal.removeEventListener('abort', finish)
             resolve()
@@ -157,6 +168,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         if (signal.aborted)
           return
       }
+      preservePending = undefined
       const found = findContainers(containers)
       if (named) {
         restoreScroll(found, snapshot, hash, { signal, settle })
@@ -195,6 +207,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
           if (old.element.isConnected && old.ownsPosition())
             old.element.scrollTo({ left: old.left, top: old.top })
         }
+        if (signal.aborted)
+          return
         for (const [id, element] of next) {
           if (bound.has(id))
             continue
@@ -205,9 +219,17 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         }
       }
       bind([...saved, ...scoped.filter(({ id }) => marked.has(id))], duration)
+      preservePending = (captured) => {
+        for (const id of ids) {
+          const item = bound.get(id)
+          const position = snapshot?.[id]
+          if (position && (item ? item.ownsPosition() : !captured[id]))
+            captured[id] = position
+        }
+      }
       const observer = new MutationObserver(() => {
         const remaining = deadline - performance.now()
-        if (signal.aborted || remaining <= 0)
+        if (remaining <= 0)
           return
         const current = scope()
         const matches = resolvePagePaths(paths, current.page, current.roots)
@@ -218,14 +240,22 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         bind(matches, remaining)
       })
       const timer = setTimeout(stop, duration)
-      function stop() {
+      function cancelWrites() {
         for (const item of bound.values())
           item.controller.abort()
+      }
+      function stop() {
+        cancelWrites()
+        stopWatching = undefined
+        preservePending = undefined
         clearTimeout(timer)
         observer.disconnect()
-        signal.removeEventListener('abort', stop)
+        signal.removeEventListener('abort', cancelWrites)
       }
-      signal.addEventListener('abort', stop)
+      // Input cancels writes, but a late insertion can still reveal a
+      // temporary binding that needs to be undone before the deadline.
+      stopWatching = stop
+      signal.addEventListener('abort', cancelWrites)
       observer.observe(document.body, { childList: true, subtree: true })
     })
   }
@@ -234,8 +264,11 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   // the old page is still on screen
   router.beforeEach((to, from) => {
     capture()
-    if (!samePlace(to, from))
+    if (!samePlace(to, from)) {
       restoring?.abort()
+      stopWatching?.()
+      preservePending = undefined
+    }
   })
   router.afterEach((to, from, failure) => {
     const traverse = traversing

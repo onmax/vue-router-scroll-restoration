@@ -773,3 +773,40 @@ test('18. a functional page can be left and restored', async ({ page }, info) =>
   await goBackTo(page, 'Functional')
   await expectTop(page, 800)
 })
+
+test('18. interrupted restores preserve pending panels and clean up temporary scrolls', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('-zero'))
+  await page.addInitScript(() => {
+    const later = window.setTimeout
+    window.setTimeout = ((handler: TimerHandler, ms?: number, ...args: unknown[]) => {
+      if (ms === 350 && typeof handler === 'function' && sessionStorage.getItem('hold-panel')) {
+        window.addEventListener('release-panel', () => handler(...args), { once: true })
+        return 0
+      }
+      return later(handler, ms, ...args)
+    }) as typeof window.setTimeout
+  })
+  const detail = page.getByTestId('detail')
+  const marked = page.getByTestId('marked')
+  const short = page.getByTestId('short')
+  await open(page, '/panel', 'Panel')
+  await detail.evaluate(el => el.scrollTop = 500)
+  await marked.evaluate(el => el.scrollTop = 300)
+  await page.evaluate(() => sessionStorage.setItem('hold-panel', '1'))
+  await navigate(page, 'other', 'Other')
+  await goBackTo(page, 'Panel')
+  await expect.poll(() => short.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Panel')
+  await expect.poll(() => short.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  await page.evaluate(() => window.dispatchEvent(new Event('release-panel')))
+  await expect.poll(() => detail.evaluate(el => el.scrollTop)).toBe(500)
+  await expect.poll(() => marked.evaluate(el => el.scrollTop)).toBe(300)
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Panel')
+  await expect.poll(() => short.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  await page.keyboard.press('Shift')
+  await page.evaluate(() => window.dispatchEvent(new Event('release-panel')))
+  await expect.poll(() => short.evaluate(el => el.scrollTop)).toBe(0)
+  expect(await detail.evaluate(el => el.scrollTop)).toBe(0)
+})
