@@ -249,6 +249,22 @@ test('5. async page restores after Suspense renders', async ({ page }) => {
   await expectTop(page, 1700)
 })
 
+test('5. leaving an async page while it hydrates keeps its position', async ({ page }, info) => {
+  test.skip(info.project.name.startsWith('vue-'), 'The Vite playground renders nothing before it mounts.')
+  // The page awaits 400 ms in setup: stretched, it is still hydrating when the link is clicked
+  await page.addInitScript(() => {
+    const later = window.setTimeout
+    window.setTimeout = ((handler: TimerHandler, ms?: number, ...args: unknown[]) => later(handler, ms === 400 ? 3000 : ms, ...args)) as typeof window.setTimeout
+  })
+  await page.goto('/async')
+  await page.waitForFunction(() => Boolean((document.querySelector('#__nuxt') as Element & { __vue_app__?: unknown }).__vue_app__))
+  await scrollTo(page, 1700)
+  expect(await page.evaluate(() => window.useNuxtApp?.().isHydrating)).toBe(true)
+  await navigate(page, 'other', 'Other')
+  await goBackTo(page, 'Async')
+  await expectTop(page, 1700)
+})
+
 test('6. user input cancels a pending restore', async ({ page }) => {
   for (const input of ['wheel', 'touch', 'pointer', 'key']) {
     await test.step(input, async () => {
