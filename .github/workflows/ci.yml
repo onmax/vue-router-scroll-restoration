@@ -38,5 +38,5 @@ jobs:
       # Builds dist and checks the packed package with publint
       - run: pnpm validate
       - run: pnpm build:playgrounds
-      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec playwright install --with-deps --only-shell chromium webkit
       - run: pnpm test:e2e
