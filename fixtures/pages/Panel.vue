@@ -2,7 +2,7 @@
 import FixtureRows from '../FixtureRows.vue'
 </script>
 
-<!-- Several root elements and an unnamed scroller, as in a dashboard panel with its own body -->
+<!-- Several root elements and two unnamed scrollers, as in a list and a detail dashboard panel -->
 <!-- eslint-disable vue/no-multiple-template-root -->
 <template>
   <h1 data-testid="title">
@@ -13,6 +13,12 @@ import FixtureRows from '../FixtureRows.vue'
     class="panel"
   >
     <FixtureRows label="Panel" />
+  </div>
+  <div
+    data-testid="detail"
+    class="panel"
+  >
+    <FixtureRows label="Detail" />
   </div>
   <FixtureRows label="Outer" />
 </template>
