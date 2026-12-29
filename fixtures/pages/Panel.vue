@@ -3,8 +3,8 @@ import FixtureRows from '../FixtureRows.vue'
 </script>
 
 <!-- Several root elements and an unnamed scroller, as in a dashboard panel with its own body -->
+<!-- eslint-disable vue/no-multiple-template-root -->
 <template>
-  <!-- eslint-disable-next-line vue/no-multiple-template-root -->
   <h1 data-testid="title">
     Panel
   </h1>
