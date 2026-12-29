@@ -25,6 +25,15 @@ const isChild = computed(() => route.matched.length > 1)
         :to="index => `/items/${index}`"
       />
     </div>
+    <aside
+      v-if="isChild"
+      data-testid="parent-sidebar"
+      style="height: 80px; overflow: auto"
+    >
+      <div style="height: 400px">
+        Sidebar
+      </div>
+    </aside>
     <ChildView />
   </div>
 </template>

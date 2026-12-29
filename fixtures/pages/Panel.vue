@@ -36,6 +36,17 @@ onMounted(() => {
   >
     <FixtureRows label="Detail" />
   </div>
+  <div v-else>
+    Loading
+  </div>
+  <aside
+    v-if="loaded"
+    data-scroll-restoration-id="marked"
+    data-testid="marked"
+    class="panel"
+  >
+    <FixtureRows label="Marked" />
+  </aside>
   <section><FixtureRows label="Outer" /></section>
 </template>
 

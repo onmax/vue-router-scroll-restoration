@@ -73,9 +73,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
 
   function scope() {
     const { matched } = router.currentRoute.value
-    const mounted = matched.flatMap(record => record.instances.default ?? [])
-    const page: Node | undefined = mounted.at(-1)?.$el
-    return { page, roots: elementsOf(mounted[0]) }
+    const mounted = matched.map(record => record.instances.default).reverse().find(instance => instance != null)
+    const page: Node | undefined = mounted?.$el
+    return { page, roots: elementsOf(mounted) }
   }
 
   let previous: Element[] = []
@@ -131,28 +131,36 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       }
 
       const { page, roots } = scope()
-      const paths = new Set(Object.keys(snapshot ?? {}).filter(id => id.startsWith(':root>')))
+      const ids = Object.keys(snapshot ?? {}).filter(id => id !== WINDOW)
+      const paths = ids.filter(id => id.startsWith(':root>'))
+      const marked = new Set(ids.filter(id => !id.startsWith(':root>')))
       const saved = resolvePagePaths(paths, page, roots)
       const restored = new Set(saved.map(container => container.element))
       const resets = findPageContainers(page, roots, leaving).filter(container => !restored.has(container.element))
       restoreScroll([...found, ...saved, ...resets], snapshot, hash, { signal, settle })
 
-      if (!paths.size || settle === false)
+      if (!ids.length || settle === false)
         return
-      // A fetch can mount a panel after ready(). Share the original deadline and
-      // cancellation signal, and never reapply already resolved positions here.
+      // A fetch can replace a placeholder at the same path. Bind a saved
+      // position once per element, within the original settling deadline.
+      const bound = new Map([...found, ...saved].map(({ id, element }) => [id, element]))
       const duration = settle ?? 3000
       const deadline = performance.now() + duration
       const observer = new MutationObserver(() => {
         const remaining = deadline - performance.now()
         if (signal.aborted || remaining <= 0)
           return
+        const missing = (id: string) => !bound.get(id)?.isConnected
+        if (!ids.some(missing))
+          return
         const current = scope()
-        const late = resolvePagePaths(paths, current.page, current.roots)
+        const late = resolvePagePaths(paths.filter(missing), current.page, current.roots)
+        if (marked.size)
+          late.push(...findContainers([]).filter(({ id }) => marked.has(id) && missing(id)))
+        for (const { id, element } of late)
+          bound.set(id, element)
         if (late.length)
           restoreScroll(late, snapshot, '', { signal, settle: remaining })
-        if (!paths.size)
-          stop()
       })
       const timer = setTimeout(stop, duration)
       function stop() {

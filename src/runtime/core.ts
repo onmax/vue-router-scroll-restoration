@@ -82,16 +82,14 @@ export function findPageContainers(
 }
 
 // A snapshot taken before hydration can include unrelated layout elements.
-export function resolvePagePaths(paths: Set<string>, page: Node | undefined, roots: readonly Element[]) {
+export function resolvePagePaths(paths: readonly string[], page: Node | undefined, roots: readonly Element[]) {
   const found: ScrollContainer[] = []
   if (!page)
     return found
   for (const id of paths) {
     const element = document.querySelector(id)
-    if (element && (element.contains(page) || roots.some(root => root.contains(element)))) {
-      paths.delete(id)
+    if (element && (element.contains(page) || roots.some(root => root.contains(element))))
       found.push({ id, element })
-    }
   }
   return found
 }
