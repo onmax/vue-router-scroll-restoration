@@ -80,7 +80,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       return found
     const { matched } = router.currentRoute.value
     // a nested page renders inside the outermost one, whose scrollers count too
-    const page = matched.at(-1)?.instances.default?.$el as Node | undefined
+    const page: Node | undefined = matched.at(-1)?.instances.default?.$el
     // before the page mounts, as while Nuxt hydrates one that awaits data, take every scrolled element
     const contents = !leaving ? [] : page ? elementsOf(matched[0]?.instances.default) : [document.body]
     return [...found, ...findPageContainers(page, contents, snapshot)]
