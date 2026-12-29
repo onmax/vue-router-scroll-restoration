@@ -10,4 +10,6 @@ playwright-report
 .lab
 playground-vue/dist
 playground-vue/dist-without
+playground-vue/dist-zero
+.output-zero
 playground-experimental/dist-*

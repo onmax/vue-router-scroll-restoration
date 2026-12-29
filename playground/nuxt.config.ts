@@ -19,7 +19,9 @@ export default defineNuxtConfig({
   hooks: {
     'pages:extend': pages => void pages.push(...routes.map(toPage)),
   },
-  scrollRestoration: {
-    containers: ['window', '[data-scroll-root]'],
-  },
+  // SCROLL_ZERO_CONFIG=1 names no container, for the tests of the default
+  nitro: { output: { dir: process.env.SCROLL_ZERO_CONFIG ? '.output-zero' : '.output' } },
+  scrollRestoration: process.env.SCROLL_ZERO_CONFIG
+    ? {}
+    : { containers: ['window', '[data-scroll-root]'] },
 })

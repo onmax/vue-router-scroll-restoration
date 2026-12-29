@@ -20,6 +20,7 @@ export const routes: FixtureRoute[] = [
   { path: '/filters', page: 'Filters' },
   { path: '/hash', page: 'Hash' },
   { path: '/inner', page: 'Inner' },
+  { path: '/panel', page: 'Panel' },
   { path: '/keep', page: 'Keep', meta: { scrollToTop: false } },
   { path: '/keep-function', page: 'KeepFunction', meta: { scrollToTop: () => false } },
   { path: '/blocked', page: 'Other', meta: { blocked: true } },

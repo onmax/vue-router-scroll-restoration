@@ -513,7 +513,8 @@ test('12. reload restores the history entry position', async ({ page }) => {
   await expectTop(page, 1800)
 })
 
-test('12. restores a history snapshot persisted by the previous runtime', async ({ page }) => {
+test('12. restores a history snapshot persisted by the previous runtime', async ({ page }, info) => {
+  test.skip(info.project.name.includes('-zero'), 'The snapshot is keyed by a named container.')
   await page.addInitScript(() => {
     const position = history.state?.position ?? history.length - 1
     sessionStorage.setItem('vue-router-scroll-restoration', JSON.stringify([
@@ -570,7 +571,8 @@ test('14. hidden overview restores on Back and the in-page push link', async ({ 
   await expect(page.getByTestId('overview')).toHaveAttribute('data-original-overview', 'true')
 })
 
-test('14. restores a shared snapshot persisted by the previous runtime', async ({ page }) => {
+test('14. restores a shared snapshot persisted by the previous runtime', async ({ page }, info) => {
+  test.skip(info.project.name.includes('-zero'), 'The snapshot is keyed by a named container.')
   await page.addInitScript(() => {
     sessionStorage.setItem('vue-router-scroll-restoration', JSON.stringify([
       ['key:items', { '[data-scroll-root]': { left: 0, top: 1200 } }],
@@ -654,4 +656,24 @@ test('open waits for a server-rendered page to hydrate', async ({ page }, info) 
   await page.getByTestId('filter-b').click()
   await expect(page.locator(title)).toHaveText('Filters: b')
   expect(await page.evaluate(() => window.scenarioSameDocument)).toBe(true)
+})
+
+test('18. without configuration the scrollers of the page restore and the sidebar stays', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('-zero'), 'The other projects name their containers.')
+  const panel = page.getByTestId('panel')
+  const sidebar = page.locator('.layout > nav')
+  const top = (locator: typeof panel) => locator.evaluate(el => Math.round(el.scrollTop))
+  await open(page, '/panel', 'Panel')
+  await page.addStyleTag({ content: '.layout > nav { height: 200px; }' })
+  await scrollTo(page, 400)
+  await panel.evaluate(el => el.scrollTop = 700)
+  await sidebar.evaluate(el => el.scrollTop = 90)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  expect(await top(sidebar)).toBe(90)
+  await sidebar.evaluate(el => el.scrollTop = 40)
+  await goBackTo(page, 'Panel')
+  await expectTop(page, 400)
+  await expect.poll(() => top(panel)).toBe(700)
+  expect(await top(sidebar)).toBe(40)
 })

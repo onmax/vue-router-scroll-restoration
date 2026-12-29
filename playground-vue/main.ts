@@ -19,6 +19,7 @@ const router = createRouter({ history: createWebHistory(), routes: routes.map(to
 router.beforeEach(to => !to.meta.blocked)
 // `vite build --mode without-restoration` shows plain Vue Router, for the README's comparisons
 if (import.meta.env.MODE !== 'without-restoration')
-  setupScrollRestoration(router, { containers: ['window', '[data-scroll-root]'] })
+  // `--mode zero-config` names no container, for the tests of the default
+  setupScrollRestoration(router, import.meta.env.MODE === 'zero-config' ? {} : { containers: ['window', '[data-scroll-root]'] })
 
 createApp(App).use(router).mount('#app')

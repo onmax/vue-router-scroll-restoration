@@ -4,6 +4,9 @@ import { defineConfig, devices } from '@playwright/test'
 const apps = [
   { name: 'nuxt', baseURL: 'http://127.0.0.1:4310', command: 'node playground/.output/server/index.mjs' },
   { name: 'vue', baseURL: 'http://127.0.0.1:4311', command: 'vite preview playground-vue --host 127.0.0.1 --port 4311 --strictPort' },
+  // Built without `containers`
+  { name: 'nuxt-zero', baseURL: 'http://127.0.0.1:4312', command: 'node playground/.output-zero/server/index.mjs' },
+  { name: 'vue-zero', baseURL: 'http://127.0.0.1:4313', command: 'vite preview playground-vue --outDir dist-zero --host 127.0.0.1 --port 4313 --strictPort' },
 ]
 const browsers = [
   { name: 'chromium', use: devices['Desktop Chrome'] },
@@ -21,7 +24,7 @@ export default defineConfig({
   webServer: apps.map(app => ({
     command: app.command,
     url: app.baseURL,
-    env: { HOST: '127.0.0.1', PORT: '4310' },
+    env: { HOST: '127.0.0.1', PORT: new URL(app.baseURL).port },
     reuseExistingServer: false,
   })),
 })
