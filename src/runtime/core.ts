@@ -139,8 +139,21 @@ export function restoreScroll(
   containers: readonly ScrollContainer[],
   snapshot: ScrollSnapshot | undefined,
   hash: string,
-  { signal, settle = 3000 }: RestoreScrollOptions = {},
+  options: RestoreScrollOptions = {},
 ): void {
+  restoreTracked(containers, snapshot, hash, options)
+}
+
+/**
+ * Whether the most recent write is still ours when a saved path moves.
+ * @internal
+ */
+export function restoreTracked(
+  containers: readonly ScrollContainer[],
+  snapshot: ScrollSnapshot | undefined,
+  hash: string,
+  { signal, settle = 3000 }: RestoreScrollOptions,
+): () => boolean {
   const target = hash ? document.getElementById(hash.slice(1)) : null
   const targets = containers
     .filter(({ element }) => !target || !element.contains(target))
@@ -161,8 +174,10 @@ export function restoreScroll(
   target?.scrollIntoView({ block: 'start' })
   // Nothing moves a container off its start, so only the others need to settle
   const settling = targets.filter(({ position }) => position.top !== 0 || position.left !== 0)
+  const ownsPosition = () => targets.every(({ element, released, applied }) =>
+    !released && element.scrollTop === applied.top && element.scrollLeft === applied.left)
   if (settle === false || signal?.aborted || !settling.length)
-    return
+    return ownsPosition
 
   const restore = new AbortController()
   signal?.addEventListener('abort', () => restore.abort(), { signal: restore.signal })
@@ -249,6 +264,7 @@ export function restoreScroll(
     mutations.disconnect()
   })
   schedule()
+  return ownsPosition
 }
 
 /** Aborts `controller` on the first wheel, touch, pointer or key input. */

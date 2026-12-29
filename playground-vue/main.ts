@@ -1,7 +1,7 @@
 import type { Component } from 'vue'
 import type { RouteRecordRaw } from 'vue-router'
 import type { FixtureRoute } from '../fixtures/routes'
-import { createApp } from 'vue'
+import { createApp, h } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { routes } from '../fixtures/routes'
 import { setupScrollRestoration } from '../src/runtime/index'
@@ -15,10 +15,16 @@ function toRecord({ path, page, redirect, meta, children }: FixtureRoute): Route
   return { path, meta, component: pages[`../fixtures/pages/${page}.vue`]!, children: children?.map(toRecord) }
 }
 
+const functional = Object.assign(
+  () => h('h1', { 'data-testid': 'title', 'style': { height: '2000px' } }, 'Functional'),
+  { displayName: 'Functional' },
+)
+
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     ...routes.map(toRecord),
+    { path: '/functional', component: functional },
     { path: '/group', children: [toRecord({ path: ':id', page: 'Panel' })] },
   ],
 })

@@ -2,7 +2,7 @@ import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } f
 import type { ComponentPublicInstance, VNode } from 'vue'
 import { isVNode, nextTick } from 'vue'
 import { START_LOCATION } from 'vue-router'
-import { abortOnInput, belongsToPage, captureScroll, createScrollStore, findContainers, findPageContainers, resolvePagePaths, restoreScroll, WINDOW } from './core'
+import { abortOnInput, belongsToPage, captureScroll, createScrollStore, findContainers, findPageContainers, resolvePagePaths, restoreScroll, restoreTracked, WINDOW } from './core'
 
 export type { ScrollPosition, ScrollSnapshot } from './core'
 
@@ -80,9 +80,11 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     // RouterView unmount hook can clear the new instance after it mounted.
     if (!mounted && leaf) {
       const parent = records.slice(0, -1).reverse().find(record => record.instances.default)?.instances.default
-      if (parent)
+      if (parent && !(parent instanceof Node))
         mounted = findView(parent.$.subTree, leaf.components?.default)
     }
+    if (mounted instanceof Node)
+      return { page: mounted, roots: mounted instanceof Element ? [mounted] : [] }
     const page: Node | undefined = mounted?.$el
     return { page, roots: elementsOf(mounted) }
   }
@@ -131,10 +133,30 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     const controller = restoring = new AbortController()
     // also while waiting for the page, which in Nuxt can take a while
     abortOnInput(controller)
-    ready(to, from).then(() => {
+    ready(to, from).then(async () => {
       const { signal } = controller
       if (signal.aborted)
         return
+      // Suspense may still be displaying the previous view after nextTick.
+      if (!named && !scope().page && to.matched.length) {
+        await new Promise<void>((resolve) => {
+          const observer = new MutationObserver(() => {
+            if (scope().page)
+              finish()
+          })
+          const timer = setTimeout(finish, settle || 3000)
+          function finish() {
+            clearTimeout(timer)
+            observer.disconnect()
+            signal.removeEventListener('abort', finish)
+            resolve()
+          }
+          signal.addEventListener('abort', finish)
+          observer.observe(document.body, { childList: true, subtree: true })
+        })
+        if (signal.aborted)
+          return
+      }
       const found = findContainers(containers)
       if (named) {
         restoreScroll(found, snapshot, hash, { signal, settle })
@@ -162,7 +184,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       // element stays connected. Stop the old restore before rebinding it.
       const duration = settle ?? 3000
       const deadline = performance.now() + duration
-      const bound = new Map<string, { element: Element, controller: AbortController, left: number, top: number, appliedLeft: number, appliedTop: number }>()
+      const bound = new Map<string, { element: Element, controller: AbortController, left: number, top: number, ownsPosition: () => boolean }>()
       function bind(matches: typeof saved, remaining: number) {
         const next = new Map(matches.map(({ id, element }) => [id, element]))
         for (const [id, old] of bound) {
@@ -170,7 +192,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
             continue
           old.controller.abort()
           bound.delete(id)
-          if (old.element.isConnected && old.element.scrollTop === old.appliedTop && old.element.scrollLeft === old.appliedLeft)
+          if (old.element.isConnected && old.ownsPosition())
             old.element.scrollTo({ left: old.left, top: old.top })
         }
         for (const [id, element] of next) {
@@ -178,8 +200,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
             continue
           const local = new AbortController()
           const { scrollLeft: left, scrollTop: top } = element
-          restoreScroll([{ id, element }], snapshot, '', { signal: local.signal, settle: remaining })
-          bound.set(id, { element, controller: local, left, top, appliedLeft: element.scrollLeft, appliedTop: element.scrollTop })
+          const ownsPosition = restoreTracked([{ id, element }], snapshot, '', { signal: local.signal, settle: remaining })
+          bound.set(id, { element, controller: local, left, top, ownsPosition })
         }
       }
       bind([...saved, ...scoped.filter(({ id }) => marked.has(id))], duration)

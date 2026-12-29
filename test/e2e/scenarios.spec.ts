@@ -756,3 +756,20 @@ test('18. a new marked panel keeps its initial position on push', async ({ page 
   await expectTop(page, 0)
   expect(await page.getByTestId('inner').evaluate(el => el.scrollTop)).toBe(120)
 })
+
+test('18. a push to an async page resets the layout after Suspense resolves', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('-zero'))
+  await open(page, '/long', 'Long')
+  await scrollTo(page, 800)
+  await navigate(page, 'async', 'Async')
+  await expectTop(page, 0)
+})
+
+test('18. a functional page can be left and restored', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-zero'))
+  await open(page, '/functional', 'Functional')
+  await scrollTo(page, 800)
+  await navigate(page, 'other', 'Other')
+  await goBackTo(page, 'Functional')
+  await expectTop(page, 800)
+})
