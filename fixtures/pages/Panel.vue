@@ -1,5 +1,13 @@
 <script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 import FixtureRows from '../FixtureRows.vue'
+
+const route = useRoute()
+const loaded = ref(false)
+onMounted(() => {
+  setTimeout(() => loaded.value = true, 350)
+})
 </script>
 
 <!-- Several root elements and two unnamed scrollers, as in a list and a detail dashboard panel -->
@@ -8,6 +16,13 @@ import FixtureRows from '../FixtureRows.vue'
   <h1 data-testid="title">
     Panel
   </h1>
+  <RouterLink
+    v-if="route.params.id"
+    data-testid="next-panel"
+    to="/group/2"
+  >
+    Next
+  </RouterLink>
   <div
     data-testid="panel"
     class="panel"
@@ -15,12 +30,13 @@ import FixtureRows from '../FixtureRows.vue'
     <FixtureRows label="Panel" />
   </div>
   <div
+    v-if="loaded"
     data-testid="detail"
     class="panel"
   >
     <FixtureRows label="Detail" />
   </div>
-  <FixtureRows label="Outer" />
+  <section><FixtureRows label="Outer" /></section>
 </template>
 
 <style>

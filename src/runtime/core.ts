@@ -60,23 +60,17 @@ export function findContainers(selectors: readonly string[]): ScrollContainer[] 
   return containers
 }
 
-/**
- * Finds the containers nobody named: the scrolled elements around `page`, such as a layout's
- * scroller, and in `contents`, plus those `snapshot` has a position for. Each is identified by
- * its path from the document root.
- */
+// Capture scans the page. On navigation only surviving scrollers need a reset:
+// a newly mounted element may already have been positioned by the app.
 export function findPageContainers(
   page: Node | undefined,
-  contents: readonly Element[] = [],
-  snapshot: ScrollSnapshot = {},
+  roots: readonly Element[],
+  previous?: readonly Element[],
 ): ScrollContainer[] {
   const found = new Map<string, Element>()
-  for (const id in snapshot) {
-    const element = id.startsWith(':root>') && document.querySelector(id)
-    if (element)
-      found.set(id, element)
-  }
-  const elements = contents.flatMap(element => [element, ...element.querySelectorAll('*')])
+  const elements = previous
+    ? previous.filter(element => roots.some(root => root.contains(element)))
+    : roots.flatMap(element => [element, ...element.querySelectorAll('*')])
   for (let element = page?.parentElement; element; element = element.parentElement)
     elements.push(element)
   for (const element of elements) {
@@ -85,6 +79,21 @@ export function findPageContainers(
       found.set(pathTo(element), element)
   }
   return Array.from(found, ([id, element]) => ({ id, element }))
+}
+
+// A snapshot taken before hydration can include unrelated layout elements.
+export function resolvePagePaths(paths: Set<string>, page: Node | undefined, roots: readonly Element[]) {
+  const found: ScrollContainer[] = []
+  if (!page)
+    return found
+  for (const id of paths) {
+    const element = document.querySelector(id)
+    if (element && (element.contains(page) || roots.some(root => root.contains(element)))) {
+      paths.delete(id)
+      found.push({ id, element })
+    }
+  }
+  return found
 }
 
 // Generated ids differ between visits, so the path counts siblings of the same tag
@@ -96,7 +105,7 @@ function pathTo(element: Element) {
       if (sibling.localName === node.localName)
         nth++
     }
-    path = `>${node.localName}:nth-of-type(${nth})${path}`
+    path = `>${CSS.escape(node.localName)}:nth-of-type(${nth})${path}`
   }
   return `:root${path}`
 }

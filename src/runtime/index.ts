@@ -1,9 +1,8 @@
 import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } from 'vue-router'
-import type { ScrollSnapshot } from './core'
 import type { ComponentPublicInstance } from 'vue'
 import { nextTick } from 'vue'
 import { START_LOCATION } from 'vue-router'
-import { abortOnInput, captureScroll, createScrollStore, findContainers, findPageContainers, restoreScroll, WINDOW } from './core'
+import { abortOnInput, captureScroll, createScrollStore, findContainers, findPageContainers, resolvePagePaths, restoreScroll, WINDOW } from './core'
 
 export type { ScrollPosition, ScrollSnapshot } from './core'
 
@@ -72,26 +71,31 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   let traversing = false
   let restoring: AbortController | undefined
 
-  // When leaving, the whole page. When restoring, the elements around it and those saved before:
-  // the rest of a new page is for the app to position.
-  const find = (leaving: boolean, snapshot?: ScrollSnapshot) => {
-    const found = findContainers(containers)
-    if (named)
-      return found
+  function scope() {
     const { matched } = router.currentRoute.value
-    // a nested page renders inside the outermost one, whose scrollers count too
-    const page: Node | undefined = matched.at(-1)?.instances.default?.$el
-    // before the page mounts, as while Nuxt hydrates one that awaits data, take every scrolled element
-    const contents = !leaving ? [] : page ? elementsOf(matched[0]?.instances.default) : [document.body]
-    return [...found, ...findPageContainers(page, contents, snapshot)]
+    const mounted = matched.flatMap(record => record.instances.default ?? [])
+    const page: Node | undefined = mounted.at(-1)?.$el
+    return { page, roots: elementsOf(mounted[0]) }
   }
 
+  let previous: Element[] = []
   const capture = () => {
-    if (currentKey !== undefined)
-      store.set(currentKey, captureScroll(find(true)))
+    if (currentKey === undefined)
+      return
+    const found = findContainers(containers)
+    if (!named) {
+      const { page, roots } = scope()
+      // During hydration the page may not have mounted yet.
+      const automatic = findPageContainers(page, page ? roots : [document.body])
+      previous = automatic.map(container => container.element)
+      found.push(...automatic)
+    }
+    store.set(currentKey, captureScroll(found))
   }
 
   const navigated = (to: RouteLocationNormalized, from: RouteLocationNormalizedLoaded, traverse: boolean) => {
+    const leaving = previous
+    previous = []
     const first = from === START_LOCATION
     // A fresh load after Back takes the index of the entry it pruned, whose snapshot isn't its own
     const reload = first && ['reload', 'back_forward'].includes((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type ?? '')
@@ -117,8 +121,47 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     // also while waiting for the page, which in Nuxt can take a while
     abortOnInput(controller)
     ready(to, from).then(() => {
-      if (!controller.signal.aborted)
-        restoreScroll(find(false, snapshot), snapshot, hash, { signal: controller.signal, settle })
+      const { signal } = controller
+      if (signal.aborted)
+        return
+      const found = findContainers(containers)
+      if (named) {
+        restoreScroll(found, snapshot, hash, { signal, settle })
+        return
+      }
+
+      const { page, roots } = scope()
+      const paths = new Set(Object.keys(snapshot ?? {}).filter(id => id.startsWith(':root>')))
+      const saved = resolvePagePaths(paths, page, roots)
+      const restored = new Set(saved.map(container => container.element))
+      const resets = findPageContainers(page, roots, leaving).filter(container => !restored.has(container.element))
+      restoreScroll([...found, ...saved, ...resets], snapshot, hash, { signal, settle })
+
+      if (!paths.size || settle === false)
+        return
+      // A fetch can mount a panel after ready(). Share the original deadline and
+      // cancellation signal, and never reapply already resolved positions here.
+      const duration = settle ?? 3000
+      const deadline = performance.now() + duration
+      const observer = new MutationObserver(() => {
+        const remaining = deadline - performance.now()
+        if (signal.aborted || remaining <= 0)
+          return
+        const current = scope()
+        const late = resolvePagePaths(paths, current.page, current.roots)
+        if (late.length)
+          restoreScroll(late, snapshot, '', { signal, settle: remaining })
+        if (!paths.size)
+          stop()
+      })
+      const timer = setTimeout(stop, duration)
+      function stop() {
+        clearTimeout(timer)
+        observer.disconnect()
+        signal.removeEventListener('abort', stop)
+      }
+      signal.addEventListener('abort', stop)
+      observer.observe(document.body, { childList: true, subtree: true })
     })
   }
 

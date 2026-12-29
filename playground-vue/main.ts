@@ -15,7 +15,13 @@ function toRecord({ path, page, redirect, meta, children }: FixtureRoute): Route
   return { path, meta, component: pages[`../fixtures/pages/${page}.vue`]!, children: children?.map(toRecord) }
 }
 
-const router = createRouter({ history: createWebHistory(), routes: routes.map(toRecord) })
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    ...routes.map(toRecord),
+    { path: '/group', children: [toRecord({ path: ':id', page: 'Panel' })] },
+  ],
+})
 router.beforeEach(to => !to.meta.blocked)
 // `vite build --mode without-restoration` shows plain Vue Router, for the README's comparisons
 if (import.meta.env.MODE !== 'without-restoration')
