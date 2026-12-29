@@ -98,8 +98,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         found = found.filter(({ id, element }) => id === WINDOW || belongsToPage(element, page, roots))
       // During hydration the page may not have mounted yet.
       const automatic = findPageContainers(page, page ? roots : [document.body])
-      previous = automatic.map(container => container.element)
       found.push(...automatic)
+      previous = found.map(container => container.element)
     }
     store.set(currentKey, captureScroll(found))
   }
@@ -148,7 +148,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       const saved = resolvePagePaths(paths, page, roots)
       const restored = new Set(saved.map(container => container.element))
       const resets = findPageContainers(page, roots, leaving).filter(container => !restored.has(container.element))
-      const scoped = found.filter(({ id, element }) => id === WINDOW || belongsToPage(element, page, roots))
+      const scoped = found.filter(({ id, element }) => id === WINDOW || (
+        belongsToPage(element, page, roots) && (marked.has(id) || (element !== page && element.contains(page ?? null)) || leaving.includes(element))
+      ))
       if (!ids.length || settle === false || hash) {
         restoreScroll([...scoped, ...saved, ...resets], snapshot, hash, { signal, settle })
         return
@@ -160,7 +162,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       // element stays connected. Stop the old restore before rebinding it.
       const duration = settle ?? 3000
       const deadline = performance.now() + duration
-      const bound = new Map<string, { element: Element, controller: AbortController, left: number, top: number }>()
+      const bound = new Map<string, { element: Element, controller: AbortController, left: number, top: number, appliedLeft: number, appliedTop: number }>()
       function bind(matches: typeof saved, remaining: number) {
         const next = new Map(matches.map(({ id, element }) => [id, element]))
         for (const [id, old] of bound) {
@@ -168,15 +170,16 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
             continue
           old.controller.abort()
           bound.delete(id)
-          if (old.element.isConnected && old.element.scrollTop === snapshot?.[id]?.top && old.element.scrollLeft === snapshot[id]?.left)
+          if (old.element.isConnected && old.element.scrollTop === old.appliedTop && old.element.scrollLeft === old.appliedLeft)
             old.element.scrollTo({ left: old.left, top: old.top })
         }
         for (const [id, element] of next) {
           if (bound.has(id))
             continue
           const local = new AbortController()
-          bound.set(id, { element, controller: local, left: element.scrollLeft, top: element.scrollTop })
+          const { scrollLeft: left, scrollTop: top } = element
           restoreScroll([{ id, element }], snapshot, '', { signal: local.signal, settle: remaining })
+          bound.set(id, { element, controller: local, left, top, appliedLeft: element.scrollLeft, appliedTop: element.scrollTop })
         }
       }
       bind([...saved, ...scoped.filter(({ id }) => marked.has(id))], duration)

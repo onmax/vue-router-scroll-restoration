@@ -1,5 +1,12 @@
 <script setup lang="ts">
+import { onMounted, ref } from 'vue'
 import FixtureRows from '../FixtureRows.vue'
+
+const inner = ref<HTMLElement>()
+onMounted(() => {
+  if (inner.value)
+    inner.value.scrollTop = 120
+})
 </script>
 
 <template>
@@ -8,6 +15,7 @@ import FixtureRows from '../FixtureRows.vue'
       Inner
     </h1>
     <div
+      ref="inner"
       data-scroll-restoration-id="inner"
       data-testid="inner"
       class="inner"

@@ -709,6 +709,7 @@ test('18. without configuration the scrollers of the page restore and the sideba
   await expect.poll(() => top(detail)).toBe(500)
   await expect.poll(() => top(marked)).toBe(300)
   await expect.poll(() => top(sibling)).toBe(200)
+  expect(await top(page.getByTestId('short'))).toBe(0)
   expect(await top(sidebar)).toBe(40)
 
   await goForwardTo(page, 'Other')
@@ -746,4 +747,12 @@ test('18. a parent route sidebar stays put between child pages', async ({ page }
   await goBackTo(page, 'Item 1')
   await expectTop(page, 0)
   expect(await sidebar.evaluate(el => el.scrollTop)).toBe(40)
+})
+
+test('18. a new marked panel keeps its initial position on push', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('-zero'))
+  await open(page, '/other', 'Other')
+  await navigate(page, 'inner', 'Inner')
+  await expectTop(page, 0)
+  expect(await page.getByTestId('inner').evaluate(el => el.scrollTop)).toBe(120)
 })

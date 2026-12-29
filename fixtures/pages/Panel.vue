@@ -37,6 +37,15 @@ onMounted(() => {
     <FixtureRows label="Detail" />
   </div>
   <div
+    data-testid="short"
+    class="panel"
+  >
+    <FixtureRows
+      label="Short"
+      :count="8"
+    />
+  </div>
+  <div
     data-testid="sibling"
     class="panel"
   >
