@@ -3,11 +3,11 @@ import { addPlugin, addTemplate, addTypeTemplate, createResolver, defineNuxtModu
 
 export interface ModuleOptions {
   /**
-   * Selectors of the elements that scroll, `'window'` for the document. Elements with
-   * `data-scroll-restoration-id` are tracked as well.
-   * @default ['window']
+   * Selectors of the elements that scroll, besides the window. Elements with
+   * `data-scroll-restoration-id` are tracked as well. Without it, the scrollers around the routed
+   * page and those inside it are found on the page.
    */
-  containers: string[]
+  containers?: string[]
   /**
    * Keep re-applying a restored position while content loads, for at most this many milliseconds.
    * User input or a new navigation stops it. `false` restores once.
@@ -23,11 +23,13 @@ const scrollRestoration: NuxtModule<ModuleOptions, ModuleOptions, false> = defin
     compatibility: { nuxt: '>=4.0.0' },
   },
   defaults: {
-    containers: ['window'],
     settle: 3000,
   },
   async setup(options, nuxt) {
     const resolver = createResolver(import.meta.url)
+    // the module has always restored the window too
+    if (options.containers)
+      options.containers = [...new Set([...options.containers, 'window'])]
     // Nuxt reads this file to see whether it defines `routes`. A path without an extension can't be
     // read, so Nuxt assumes it does and turns off `experimental.early404`.
     const routerOptions = await resolver.resolvePath('./runtime/nuxt/router.options')

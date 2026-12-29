@@ -1,7 +1,9 @@
 import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } from 'vue-router'
+import type { ScrollSnapshot } from './core'
+import type { ComponentPublicInstance } from 'vue'
 import { nextTick } from 'vue'
 import { START_LOCATION } from 'vue-router'
-import { abortOnInput, captureScroll, createScrollStore, findContainers, restoreScroll, WINDOW } from './core'
+import { abortOnInput, captureScroll, createScrollStore, findContainers, findPageContainers, restoreScroll, WINDOW } from './core'
 
 export type { ScrollPosition, ScrollSnapshot } from './core'
 
@@ -10,8 +12,8 @@ export type NavigationType = 'push' | 'replace' | 'traverse' | 'reload'
 export interface ScrollRestorationOptions {
   /**
    * Selectors of the elements that scroll, `'window'` for the document. Elements with
-   * `data-scroll-restoration-id` are tracked as well.
-   * @default ['window']
+   * `data-scroll-restoration-id` are tracked as well. Without it, the window, the scrollers
+   * around the routed page and those inside it are found on the page.
    */
   containers?: string[]
   /**
@@ -55,7 +57,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   if (typeof window === 'undefined')
     return
 
-  const { containers = [WINDOW], settle, ready = () => nextTick() } = options
+  const { containers: named, settle, ready = () => nextTick() } = options
+  const containers = named ?? [WINDOW]
   const store = createScrollStore('vue-router-scroll-restoration')
   const routerHistory = router.options.history
   const entry = () => routerHistory.state.position as number
@@ -69,9 +72,22 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   let traversing = false
   let restoring: AbortController | undefined
 
+  // When leaving, the whole page. When restoring, the elements around it and those saved before:
+  // the rest of a new page is for the app to position.
+  const find = (leaving: boolean, snapshot?: ScrollSnapshot) => {
+    const found = findContainers(containers)
+    if (named)
+      return found
+    const { matched } = router.currentRoute.value
+    // a nested page renders inside the outermost one, whose scrollers count too
+    const page = matched.at(-1)?.instances.default?.$el as Node | undefined
+    const contents = leaving ? elementsOf(matched[0]?.instances.default) : []
+    return [...found, ...findPageContainers(page, contents, snapshot)]
+  }
+
   const capture = () => {
     if (currentKey !== undefined)
-      store.set(currentKey, captureScroll(findContainers(containers)))
+      store.set(currentKey, captureScroll(find(true)))
   }
 
   const navigated = (to: RouteLocationNormalized, from: RouteLocationNormalizedLoaded, traverse: boolean) => {
@@ -101,7 +117,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     abortOnInput(controller)
     ready(to, from).then(() => {
       if (!controller.signal.aborted)
-        restoreScroll(findContainers(containers), snapshot, hash, { signal: controller.signal, settle })
+        restoreScroll(find(false, snapshot), snapshot, hash, { signal: controller.signal, settle })
     })
   }
 
@@ -127,6 +143,22 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   }
   window.addEventListener('pagehide', persist)
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && persist())
+}
+
+/** The root elements a component renders: a page can have several. */
+function elementsOf(component: ComponentPublicInstance | null | undefined): Element[] {
+  if (!component)
+    return []
+  let root = component.$.subTree
+  while (root.component)
+    root = root.component.subTree
+  const end = root.anchor ?? root.el
+  const elements: Element[] = []
+  for (let node: Node | null = component.$el; node; node = node === end ? null : node.nextSibling) {
+    if (node instanceof Element)
+      elements.push(node)
+  }
+  return elements
 }
 
 /** Query-only changes, and the forced replace Nuxt makes after hydration, keep the position. */

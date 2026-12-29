@@ -60,6 +60,47 @@ export function findContainers(selectors: readonly string[]): ScrollContainer[] 
   return containers
 }
 
+/**
+ * Finds the containers nobody named: the scrolled elements around `page`, such as a layout's
+ * scroller, and in `contents`, plus those `snapshot` has a position for. Each is identified by
+ * its path from the document root.
+ */
+export function findPageContainers(
+  page: Node | undefined,
+  contents: readonly Element[] = [],
+  snapshot: ScrollSnapshot = {},
+): ScrollContainer[] {
+  const found = new Map<string, Element>()
+  for (const id in snapshot) {
+    const element = id.startsWith(':root>') && document.querySelector(id)
+    if (element)
+      found.set(id, element)
+  }
+  const elements = contents.flatMap(element => [element, ...element.querySelectorAll('*')])
+  for (let element = page?.parentElement; element; element = element.parentElement)
+    elements.push(element)
+  for (const element of elements) {
+    // the document's scroller is `'window'`, and marked elements are found by their id
+    if ((element.scrollTop || element.scrollLeft) && element !== document.scrollingElement && !element.hasAttribute(CONTAINER_ATTRIBUTE))
+      found.set(pathTo(element), element)
+  }
+  return Array.from(found, ([id, element]) => ({ id, element }))
+}
+
+// Generated ids differ between visits, so the path counts siblings of the same tag
+function pathTo(element: Element) {
+  let path = ''
+  for (let node = element; node.parentElement; node = node.parentElement) {
+    let nth = 1
+    for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+      if (sibling.localName === node.localName)
+        nth++
+    }
+    path = `>${node.localName}:nth-of-type(${nth})${path}`
+  }
+  return `:root${path}`
+}
+
 export function captureScroll(containers: readonly ScrollContainer[]): ScrollSnapshot {
   const snapshot: ScrollSnapshot = {}
   for (const { id, element } of containers)
