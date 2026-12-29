@@ -22,6 +22,7 @@ declare global {
     scenarioScrollTrace: ScrollSample[]
     scenarioTraceFrame: FrameRequestCallback
     scenarioFrames: number
+    scenarioSameDocument?: boolean
   }
 }
 
@@ -41,6 +42,8 @@ async function scrollTo(page: Page, top: number) {
 async function open(page: Page, path: string, text: string) {
   await page.goto(path)
   await expect(page.locator(title)).toHaveText(text)
+  // The Nuxt playground renders on the server: a click before it hydrates loads a new document
+  await page.waitForFunction(() => !document.querySelector('#__nuxt') || window.useNuxtApp?.().isHydrating === false)
 }
 
 async function navigate(page: Page, name: string, text: string) {
@@ -631,4 +634,24 @@ test('16. SSR renders HTML and navigates without hydration warnings', async ({ p
   }
   await page.waitForTimeout(200)
   expect(problems).toEqual([])
+})
+
+test('open waits for a server-rendered page to hydrate', async ({ page }, info) => {
+  test.skip(info.project.name.startsWith('vue-'), 'The Vite playground renders nothing before it mounts.')
+  // Holds the app back for a second before it mounts, as a busy machine does
+  await page.addInitScript(() => {
+    let useNuxtApp: Window['useNuxtApp']
+    Object.defineProperty(window, 'useNuxtApp', {
+      get: () => useNuxtApp,
+      set: (value: NonNullable<typeof useNuxtApp>) => {
+        useNuxtApp = value
+        queueMicrotask(() => value().hook('app:created', () => new Promise(resolve => setTimeout(resolve, 1000))))
+      },
+    })
+  })
+  await open(page, '/filters?status=a', 'Filters: a')
+  await page.evaluate(() => window.scenarioSameDocument = true)
+  await page.getByTestId('filter-b').click()
+  await expect(page.locator(title)).toHaveText('Filters: b')
+  expect(await page.evaluate(() => window.scenarioSameDocument)).toBe(true)
 })
