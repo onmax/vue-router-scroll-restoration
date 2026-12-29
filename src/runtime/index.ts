@@ -1,6 +1,6 @@
 import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } from 'vue-router'
-import type { ComponentPublicInstance } from 'vue'
-import { nextTick } from 'vue'
+import type { ComponentPublicInstance, VNode } from 'vue'
+import { isVNode, nextTick } from 'vue'
 import { START_LOCATION } from 'vue-router'
 import { abortOnInput, belongsToPage, captureScroll, createScrollStore, findContainers, findPageContainers, resolvePagePaths, restoreScroll, WINDOW } from './core'
 
@@ -73,7 +73,16 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
 
   function scope() {
     const { matched } = router.currentRoute.value
-    const mounted = matched.map(record => record.instances.default).reverse().find(instance => instance != null)
+    const records = matched.filter(record => record.components?.default)
+    const leaf = records.at(-1)
+    let mounted = leaf?.instances.default
+    // Nuxt can remount a keyed child on the same record. The outgoing
+    // RouterView unmount hook can clear the new instance after it mounted.
+    if (!mounted && leaf) {
+      const parent = records.slice(0, -1).reverse().find(record => record.instances.default)?.instances.default
+      if (parent)
+        mounted = findView(parent.$.subTree, leaf.components?.default)
+    }
     const page: Node | undefined = mounted?.$el
     return { page, roots: elementsOf(mounted) }
   }
@@ -218,6 +227,22 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   }
   window.addEventListener('pagehide', persist)
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && persist())
+}
+
+/** Follow the rendered branch only, skipping inactive Suspense content. */
+function findView(node: VNode, type: unknown): ComponentPublicInstance | undefined {
+  if (node.type === type && node.component?.proxy && node.el?.isConnected)
+    return node.component.proxy
+  const branch = node.component?.subTree ?? node.suspense?.activeBranch
+  if (branch)
+    return findView(branch, type)
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) {
+      const view = isVNode(child) && findView(child, type)
+      if (view)
+        return view
+    }
+  }
 }
 
 /** The root elements a component renders: a page can have several. */
