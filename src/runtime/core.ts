@@ -81,6 +81,10 @@ export function findPageContainers(
   return Array.from(found, ([id, element]) => ({ id, element }))
 }
 
+export function belongsToPage(element: Element, page: Node | undefined, roots: readonly Element[]) {
+  return !!page && (element.contains(page) || roots.some(root => root.contains(element)))
+}
+
 // A snapshot taken before hydration can include unrelated layout elements.
 export function resolvePagePaths(paths: readonly string[], page: Node | undefined, roots: readonly Element[]) {
   const found: ScrollContainer[] = []
@@ -88,7 +92,7 @@ export function resolvePagePaths(paths: readonly string[], page: Node | undefine
     return found
   for (const id of paths) {
     const element = document.querySelector(id)
-    if (element && (element.contains(page) || roots.some(root => root.contains(element))))
+    if (element && !element.hasAttribute(CONTAINER_ATTRIBUTE) && belongsToPage(element, page, roots))
       found.push({ id, element })
   }
   return found

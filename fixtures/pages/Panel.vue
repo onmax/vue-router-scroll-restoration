@@ -36,8 +36,11 @@ onMounted(() => {
   >
     <FixtureRows label="Detail" />
   </div>
-  <div v-else>
-    Loading
+  <div
+    data-testid="sibling"
+    class="panel"
+  >
+    <FixtureRows label="Sibling" />
   </div>
   <aside
     v-if="loaded"

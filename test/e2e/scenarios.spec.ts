@@ -685,6 +685,7 @@ test('18. without configuration the scrollers of the page restore and the sideba
   const panel = page.getByTestId('panel')
   const detail = page.getByTestId('detail')
   const marked = page.getByTestId('marked')
+  const sibling = page.getByTestId('sibling')
   const sidebar = page.locator('.layout > nav')
   const top = (locator: typeof panel) => locator.evaluate(el => Math.round(el.scrollTop))
   await open(page, '/panel', 'Panel')
@@ -693,6 +694,7 @@ test('18. without configuration the scrollers of the page restore and the sideba
   await panel.evaluate(el => el.scrollTop = 700)
   await detail.evaluate(el => el.scrollTop = 500)
   await marked.evaluate(el => el.scrollTop = 300)
+  await sibling.evaluate(el => el.scrollTop = 200)
   await sidebar.evaluate(el => el.scrollTop = 90)
   await navigate(page, 'other', 'Other')
   await expectTop(page, 0)
@@ -703,6 +705,7 @@ test('18. without configuration the scrollers of the page restore and the sideba
   await expect.poll(() => top(panel)).toBe(700)
   await expect.poll(() => top(detail)).toBe(500)
   await expect.poll(() => top(marked)).toBe(300)
+  await expect.poll(() => top(sibling)).toBe(200)
   expect(await top(sidebar)).toBe(40)
 
   await goForwardTo(page, 'Other')

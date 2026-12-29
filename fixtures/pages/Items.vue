@@ -28,6 +28,7 @@ const isChild = computed(() => route.matched.length > 1)
     <aside
       v-if="isChild"
       data-testid="parent-sidebar"
+      data-scroll-restoration-id="parent-sidebar"
       style="height: 80px; overflow: auto"
     >
       <div style="height: 400px">

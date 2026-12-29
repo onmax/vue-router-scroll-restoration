@@ -2,7 +2,7 @@ import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } f
 import type { ComponentPublicInstance } from 'vue'
 import { nextTick } from 'vue'
 import { START_LOCATION } from 'vue-router'
-import { abortOnInput, captureScroll, createScrollStore, findContainers, findPageContainers, resolvePagePaths, restoreScroll, WINDOW } from './core'
+import { abortOnInput, belongsToPage, captureScroll, createScrollStore, findContainers, findPageContainers, resolvePagePaths, restoreScroll, WINDOW } from './core'
 
 export type { ScrollPosition, ScrollSnapshot } from './core'
 
@@ -82,9 +82,11 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   const capture = () => {
     if (currentKey === undefined)
       return
-    const found = findContainers(containers)
+    let found = findContainers(containers)
     if (!named) {
       const { page, roots } = scope()
+      if (page)
+        found = found.filter(({ id, element }) => id === WINDOW || belongsToPage(element, page, roots))
       // During hydration the page may not have mounted yet.
       const automatic = findPageContainers(page, page ? roots : [document.body])
       previous = automatic.map(container => container.element)
@@ -137,33 +139,54 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       const saved = resolvePagePaths(paths, page, roots)
       const restored = new Set(saved.map(container => container.element))
       const resets = findPageContainers(page, roots, leaving).filter(container => !restored.has(container.element))
-      restoreScroll([...found, ...saved, ...resets], snapshot, hash, { signal, settle })
-
-      if (!ids.length || settle === false)
+      const scoped = found.filter(({ id, element }) => id === WINDOW || belongsToPage(element, page, roots))
+      if (!ids.length || settle === false || hash) {
+        restoreScroll([...scoped, ...saved, ...resets], snapshot, hash, { signal, settle })
         return
-      // A fetch can replace a placeholder at the same path. Bind a saved
-      // position once per element, within the original settling deadline.
-      const bound = new Map([...found, ...saved].map(({ id, element }) => [id, element]))
+      }
+
+      const initial = scoped.filter(({ id }) => !marked.has(id))
+      restoreScroll([...initial, ...resets], snapshot, '', { signal, settle })
+      // A late sibling can take a placeholder's path while the original
+      // element stays connected. Stop the old restore before rebinding it.
       const duration = settle ?? 3000
       const deadline = performance.now() + duration
+      const bound = new Map<string, { element: Element, controller: AbortController, left: number, top: number }>()
+      function bind(matches: typeof saved, remaining: number) {
+        const next = new Map(matches.map(({ id, element }) => [id, element]))
+        for (const [id, old] of bound) {
+          if (next.get(id) === old.element)
+            continue
+          old.controller.abort()
+          bound.delete(id)
+          if (old.element.isConnected && old.element.scrollTop === snapshot?.[id]?.top && old.element.scrollLeft === snapshot[id]?.left)
+            old.element.scrollTo({ left: old.left, top: old.top })
+        }
+        for (const [id, element] of next) {
+          if (bound.has(id))
+            continue
+          const local = new AbortController()
+          bound.set(id, { element, controller: local, left: element.scrollLeft, top: element.scrollTop })
+          restoreScroll([{ id, element }], snapshot, '', { signal: local.signal, settle: remaining })
+        }
+      }
+      bind([...saved, ...scoped.filter(({ id }) => marked.has(id))], duration)
       const observer = new MutationObserver(() => {
         const remaining = deadline - performance.now()
         if (signal.aborted || remaining <= 0)
           return
-        const missing = (id: string) => !bound.get(id)?.isConnected
-        if (!ids.some(missing))
-          return
         const current = scope()
-        const late = resolvePagePaths(paths.filter(missing), current.page, current.roots)
-        if (marked.size)
-          late.push(...findContainers([]).filter(({ id }) => marked.has(id) && missing(id)))
-        for (const { id, element } of late)
-          bound.set(id, element)
-        if (late.length)
-          restoreScroll(late, snapshot, '', { signal, settle: remaining })
+        const matches = resolvePagePaths(paths, current.page, current.roots)
+        if (marked.size) {
+          matches.push(...findContainers([]).filter(({ id, element }) =>
+            marked.has(id) && belongsToPage(element, current.page, current.roots)))
+        }
+        bind(matches, remaining)
       })
       const timer = setTimeout(stop, duration)
       function stop() {
+        for (const item of bound.values())
+          item.controller.abort()
         clearTimeout(timer)
         observer.disconnect()
         signal.removeEventListener('abort', stop)
