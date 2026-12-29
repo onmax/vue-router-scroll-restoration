@@ -10,5 +10,5 @@ export default createConfigForNuxt({
     src: ['./playground', './fixtures'],
   },
 }).prepend({
-  ignores: ['**/.nuxt', '**/.output', 'dist', 'test-results', 'playwright-report'],
+  ignores: ['**/.nuxt', '**/.output', '**/.output-zero', '**/dist-zero', 'dist', 'test-results', 'playwright-report'],
 })

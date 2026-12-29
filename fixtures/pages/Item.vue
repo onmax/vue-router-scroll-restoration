@@ -11,6 +11,10 @@ const route = useRoute()
       to="/items"
       data-testid="back-to-overview"
     >Back to items</RouterLink>
+    <RouterLink
+      to="/items/2"
+      data-testid="next-item"
+    >Next item</RouterLink>
     <h1 data-testid="title">
       Item {{ route.params.id }}
     </h1>

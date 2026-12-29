@@ -20,39 +20,31 @@ Vue Router saves and restores the window's scroll position, and nothing else ([v
 
 ![Plain Vue Router opens the next page halfway down and loses your place on Back; with the package the page opens at the top and Back returns to row 30](./.github/assets/back.gif)
 
-This package saves the position of every container you name, per history entry, and puts it back on Back, Forward and reload. It waits for the page to render, and keeps re-applying the position while late content loads, until the position holds or you scroll yourself.
+This package saves the position of the window and of the elements that scroll, per history entry, and puts it back on Back, Forward and reload. It waits for the page to render, and keeps re-applying the position while late content loads, until the position holds or you scroll yourself.
 
 ![When the table loads after the page shows, plain Vue Router lands at the top; the package waits for the rows and lands on row 60](./.github/assets/late.gif)
 
 ## Quick start (Nuxt)
 
 ```sh
-pnpm add vue-router-scroll-restoration
+npx nuxt module add vue-router-scroll-restoration
 ```
 
-It needs `vue` 3.5 or newer and `vue-router` 4.2 or newer, including 5. The Nuxt module needs Nuxt 4.
-
-```ts
-// nuxt.config.ts
-export default defineNuxtConfig({
-  modules: ['vue-router-scroll-restoration/nuxt'],
-  scrollRestoration: {
-    containers: ['window', '[data-scroll-root]'],
-  },
-})
-```
+That is all. A layout that scrolls an element instead of the window just works:
 
 ```vue
 <!-- app/layouts/default.vue -->
 <template>
   <div class="flex h-dvh">
     <AppSidebar />
-    <main data-scroll-root class="flex-1 overflow-y-auto">
+    <main class="flex-1 overflow-y-auto">
       <slot />
     </main>
   </div>
 </template>
 ```
+
+It needs `vue` 3.5 or newer and `vue-router` 4.2 or newer, including 5. The Nuxt module needs Nuxt 4.
 
 The module replaces Nuxt's `scrollBehavior`. It restores after `page:loading:end` and the page transition, the same moment Nuxt's own behaviour waits for. If your app has an `app/router.options.ts` that sets `scrollBehavior`, yours wins and the module does nothing.
 
@@ -60,22 +52,24 @@ Render nested pages with `<NuxtPage>`. It fires `page:loading:end`; a plain `<Ro
 
 ## Vue without Nuxt
 
+```sh
+pnpm add vue-router-scroll-restoration
+```
+
 ```ts
 import { createRouter, createWebHistory } from 'vue-router'
 import { setupScrollRestoration } from 'vue-router-scroll-restoration'
 
 const router = createRouter({ history: createWebHistory(), routes })
 
-setupScrollRestoration(router, {
-  containers: ['window', '[data-scroll-root]'],
-})
+setupScrollRestoration(router)
 ```
 
 `setupScrollRestoration` replaces the router's `scrollBehavior`. You can call it before or after the first navigation.
 
 ## Features
 
-- A new page starts at the top of the container, or at the `#hash` target inside it.
+- A new page starts at the top, or at the `#hash` target. A sidebar outside the page keeps its position.
 - Back and Forward restore the position each visit had, also after a reload.
 - A navigation that only changes the query, like a filter, keeps the position.
 - The position is re-applied while content loads, for up to 3 seconds.
@@ -86,7 +80,7 @@ setupScrollRestoration(router, {
 
 | Option | Default | |
 | --- | --- | --- |
-| `containers` | `['window']` | Selectors of the elements that scroll. `'window'` is the document. Each selector saves the first element it matches, and warns in development when it matches more. |
+| `containers` | found on the page | Selectors of the elements that scroll, to track those and no others. `'window'` is the document; the Nuxt module always adds it. Each selector saves the first element it matches, and warns in development when it matches more. |
 | `settle` | `3000` | Keep re-applying a restored position while content loads, for at most this many milliseconds. `false` restores once. |
 | `ready` | `nextTick` | Vue Router only. Resolves when the new page is on screen; the restore waits for it. |
 
@@ -97,7 +91,6 @@ With Vue Router alone, the default `ready` resolves on the next tick, while an o
 ```ts
 let entered = () => {}
 setupScrollRestoration(router, {
-  containers: ['window', '[data-scroll-root]'],
   ready: () => new Promise<void>((resolve) => {
     entered = resolve
     setTimeout(resolve, 1000)
@@ -116,25 +109,23 @@ export const onPageEnter = () => entered()
 
 Nuxt needs none of this: the module waits for the page transition itself.
 
-### Containers inside a page
+### Which elements are tracked
 
-A container that a page renders, like a sidebar list or a panel, doesn't need to be in `containers`. Give it a `data-scroll-restoration-id` and it is tracked too:
+Without `containers`, the package takes every element that is scrolled when you leave a page and either wraps the page, like a layout's `<main>`, or is inside it, like a panel or a list. Elements outside the page, like a sidebar, are never moved. This includes Nuxt UI dashboards, where each page's `UDashboardPanel` scrolls its body.
+
+An element is found again by its place in the DOM. If that place changes between visits, for example when a banner appears above it, give it a `data-scroll-restoration-id`:
 
 ```vue
-<div data-scroll-restoration-id="sidebar" class="overflow-y-auto">…</div>
+<div data-scroll-restoration-id="results" class="overflow-y-auto">…</div>
 ```
 
-### Nuxt UI dashboards
-
-Each page's `UDashboardPanel` scrolls its body. `[data-slot="body"]` matches the sidebar first, so name the panel's body:
+Set `containers` to choose them yourself. Then only the listed selectors and elements with `data-scroll-restoration-id` are tracked:
 
 ```ts
 scrollRestoration: {
-  containers: ['[id^="dashboard-panel-"] > [data-slot="body"]'],
+  containers: ['main'],
 },
 ```
-
-On a page with two panels, like a list next to a detail, that restores only the first. List each panel by the `id` you gave it instead: `<UDashboardPanel id="inbox">` is `'#dashboard-panel-inbox > [data-slot="body"]'`.
 
 ## Per route
 
@@ -171,9 +162,9 @@ Minified and gzipped with esbuild, `vue` and `vue-router` external:
 
 | Entry | min | min+gzip |
 | --- | --- | --- |
-| `vue-router-scroll-restoration` | 2.9 kB | 1.4 kB |
-| `vue-router-scroll-restoration/core` | 1.8 kB | 1.0 kB |
-| `vue-router-scroll-restoration/nuxt` (client plugin) | 3.2 kB | 1.6 kB |
+| `vue-router-scroll-restoration` | 5.7 kB | 2.6 kB |
+| `vue-router-scroll-restoration/core` | 4.2 kB | 1.8 kB |
+| `vue-router-scroll-restoration/nuxt` (client plugin) | 6.3 kB | 2.8 kB |
 
 Medians of 15 runs in Chromium against the production playgrounds:
 
@@ -182,6 +173,8 @@ Medians of 15 runs in Chromium against the production playgrounds:
 | Back restores the position, after `popstate` | 0.7 ms | 28 ms, after `page:loading:end` and a frame, as Nuxt's own `scrollBehavior` |
 | Back to a table that renders 1.5 s later | 1505 ms | 1534 ms |
 | Script time per navigation, with / without the package | 0.29 / 0.22 ms | |
+
+Without `containers`, leaving a page also reads every element inside it: about 0.6 ms for 1,000 elements, 6 ms for 10,000 and 64 ms for 100,000. Name `containers` to skip that.
 
 ## Why another package
 
@@ -197,12 +190,12 @@ Vue Router's and Nuxt's default `scrollBehavior` handle `window` only.
 
 | | Inner containers | Back and Forward per history entry | Waits for late content | Nuxt | min+gzip |
 | --- | --- | --- | --- | --- | --- |
-| this package | yes | yes | yes, until it holds or `settle` ms | module | 1.4 kB |
+| this package | yes | yes | yes, until it holds or `settle` ms | module | 2.6 kB |
 | [`vue-router/experimental`](https://github.com/vuejs/router/blob/main/packages/docs/experimental/scroll-restoration.md) (5.4) | per component, with `capture` and `restore` | keyed by path and hash, so a push to a page you saw before restores its old position | no, restores once | no | +0.95 kB in `vue-router` |
 | [`vue-router-better-scroller`](https://github.com/antfu/vue-router-better-scroller) | yes | saves only when leaving by link, so Forward lands at the top | no, restores once after `nextTick` | no | 0.9 kB |
 | [`nuxt-scroll-restoration`](https://github.com/shimizukawa/nuxt-scroll-restoration) | window only | yes, by patching `history.pushState` | retries for 3 s | Nuxt 3 module | 2.2 kB |
 
-[SPEC.md](./SPEC.md) has the full research, the 17 scenarios the tests cover, and what isn't built yet.
+[SPEC.md](./SPEC.md) has the full research, the 18 scenarios the tests cover, and what isn't built yet.
 
 ## Inspiration
 
@@ -227,7 +220,8 @@ pnpm dev           # Nuxt playground on :4310
 pnpm dev:vue       # Vue Router playground on :4311
 pnpm lint
 pnpm typecheck
-pnpm test:e2e      # the 17 scenarios on both playgrounds, Chromium and WebKit
+pnpm build:playgrounds # each playground with named containers and without
+pnpm test:e2e      # the 18 scenarios, Chromium and WebKit
 ```
 
 ## Release

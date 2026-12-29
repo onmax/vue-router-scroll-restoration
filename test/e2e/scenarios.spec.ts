@@ -249,6 +249,28 @@ test('5. async page restores after Suspense renders', async ({ page }) => {
   await expectTop(page, 1700)
 })
 
+test('5. leaving an async page while it hydrates keeps its position', async ({ page }, info) => {
+  test.skip(info.project.name.startsWith('vue-'), 'The Vite playground renders nothing before it mounts.')
+  // The page awaits 400 ms in setup: stretched, it is still hydrating when the link is clicked
+  await page.addInitScript(() => {
+    const later = window.setTimeout
+    window.setTimeout = ((handler: TimerHandler, ms?: number, ...args: unknown[]) => later(handler, ms === 400 ? 3000 : ms, ...args)) as typeof window.setTimeout
+  })
+  await page.goto('/async')
+  await page.waitForFunction(() => Boolean((document.querySelector('#__nuxt') as Element & { __vue_app__?: unknown }).__vue_app__))
+  await scrollTo(page, 1700)
+  expect(await page.evaluate(() => window.useNuxtApp?.().isHydrating)).toBe(true)
+  const sidebar = page.locator('.layout > nav')
+  await page.addStyleTag({ content: '.layout > nav { height: 200px; }' })
+  await sidebar.evaluate(el => el.scrollTop = 90)
+  await page.getByTestId('nav-other').dispatchEvent('click')
+  await expect(page.locator(title)).toHaveText('Other')
+  await sidebar.evaluate(el => el.scrollTop = 40)
+  await goBackTo(page, 'Async')
+  await expectTop(page, 1700)
+  expect(await sidebar.evaluate(el => el.scrollTop)).toBe(40)
+})
+
 test('6. user input cancels a pending restore', async ({ page }) => {
   for (const input of ['wheel', 'touch', 'pointer', 'key']) {
     await test.step(input, async () => {
@@ -513,7 +535,8 @@ test('12. reload restores the history entry position', async ({ page }) => {
   await expectTop(page, 1800)
 })
 
-test('12. restores a history snapshot persisted by the previous runtime', async ({ page }) => {
+test('12. restores a history snapshot persisted by the previous runtime', async ({ page }, info) => {
+  test.skip(info.project.name.includes('-zero'), 'The snapshot is keyed by a named container.')
   await page.addInitScript(() => {
     const position = history.state?.position ?? history.length - 1
     sessionStorage.setItem('vue-router-scroll-restoration', JSON.stringify([
@@ -570,7 +593,8 @@ test('14. hidden overview restores on Back and the in-page push link', async ({ 
   await expect(page.getByTestId('overview')).toHaveAttribute('data-original-overview', 'true')
 })
 
-test('14. restores a shared snapshot persisted by the previous runtime', async ({ page }) => {
+test('14. restores a shared snapshot persisted by the previous runtime', async ({ page }, info) => {
+  test.skip(info.project.name.includes('-zero'), 'The snapshot is keyed by a named container.')
   await page.addInitScript(() => {
     sessionStorage.setItem('vue-router-scroll-restoration', JSON.stringify([
       ['key:items', { '[data-scroll-root]': { left: 0, top: 1200 } }],
@@ -654,4 +678,135 @@ test('open waits for a server-rendered page to hydrate', async ({ page }, info) 
   await page.getByTestId('filter-b').click()
   await expect(page.locator(title)).toHaveText('Filters: b')
   expect(await page.evaluate(() => window.scenarioSameDocument)).toBe(true)
+})
+
+test('18. without configuration the scrollers of the page restore and the sidebar stays', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('-zero'), 'The other projects name their containers.')
+  const panel = page.getByTestId('panel')
+  const detail = page.getByTestId('detail')
+  const marked = page.getByTestId('marked')
+  const sibling = page.getByTestId('sibling')
+  const sidebar = page.locator('.layout > nav')
+  const top = (locator: typeof panel) => locator.evaluate(el => Math.round(el.scrollTop))
+  await open(page, '/panel', 'Panel')
+  await page.addStyleTag({ content: '.layout > nav { height: 200px; }' })
+  // Wait for the inserted sibling before scrolling so anchoring cannot shift the saved position.
+  await expect(marked).toBeVisible()
+  await scrollTo(page, 400)
+  await panel.evaluate(el => el.scrollTop = 700)
+  await detail.evaluate(el => el.scrollTop = 500)
+  await marked.evaluate(el => el.scrollTop = 300)
+  await sibling.evaluate(el => el.scrollTop = 200)
+  await sidebar.evaluate(el => el.scrollTop = 90)
+  await expectTop(page, 400)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  expect(await top(sidebar)).toBe(90)
+  await sidebar.evaluate(el => el.scrollTop = 40)
+  await goBackTo(page, 'Panel')
+  await expectTop(page, 400)
+  await expect.poll(() => top(panel)).toBe(700)
+  await expect.poll(() => top(detail)).toBe(500)
+  await expect.poll(() => top(marked)).toBe(300)
+  await expect.poll(() => top(sibling)).toBe(200)
+  expect(await top(page.getByTestId('short'))).toBe(0)
+  expect(await top(sidebar)).toBe(40)
+
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Panel')
+  await expect.poll(() => top(detail)).toBe(500)
+})
+
+test('18. reused panels reset and restore under a componentless route', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-zero'))
+  await open(page, '/group/1', 'Panel')
+  const panel = page.getByTestId('panel')
+  const top = () => panel.evaluate(el => el.scrollTop)
+  await panel.evaluate(el => el.scrollTop = 600)
+  await page.getByTestId('next-panel').click()
+  await expect(page).toHaveURL(/group\/2$/)
+  await expect.poll(top).toBe(0)
+  await page.goBack()
+  await expect.poll(top).toBe(600)
+  await page.goForward()
+  await expect.poll(top).toBe(0)
+})
+
+test('18. a parent route sidebar stays put between child pages', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('-zero'))
+  await open(page, '/items/1', 'Item 1')
+  const sidebar = page.getByTestId('parent-sidebar')
+  await sidebar.evaluate(el => el.scrollTop = 90)
+  await sidebar.evaluate(el => el.setAttribute('data-original-sidebar', 'true'))
+  await page.getByTestId('next-item').click()
+  await expect(page.locator(title)).toHaveText('Item 2')
+  await expectTop(page, 0)
+  await expect(sidebar).toHaveAttribute('data-original-sidebar', 'true')
+  expect(await sidebar.evaluate(el => el.scrollTop)).toBe(90)
+  await sidebar.evaluate(el => el.scrollTop = 40)
+  await goBackTo(page, 'Item 1')
+  await expectTop(page, 0)
+  expect(await sidebar.evaluate(el => el.scrollTop)).toBe(40)
+})
+
+test('18. a new marked panel keeps its initial position on push', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('-zero'))
+  await open(page, '/other', 'Other')
+  await navigate(page, 'inner', 'Inner')
+  await expectTop(page, 0)
+  expect(await page.getByTestId('inner').evaluate(el => el.scrollTop)).toBe(120)
+})
+
+test('18. a push to an async page resets the layout after Suspense resolves', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('-zero'))
+  await open(page, '/long', 'Long')
+  await scrollTo(page, 800)
+  await navigate(page, 'async', 'Async')
+  await expectTop(page, 0)
+})
+
+test('18. a functional page can be left and restored', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-zero'))
+  await open(page, '/functional', 'Functional')
+  await scrollTo(page, 800)
+  await navigate(page, 'other', 'Other')
+  await goBackTo(page, 'Functional')
+  await expectTop(page, 800)
+})
+
+test('18. interrupted restores preserve pending panels and clean up temporary scrolls', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('-zero'))
+  await page.addInitScript(() => {
+    const later = window.setTimeout
+    window.setTimeout = ((handler: TimerHandler, ms?: number, ...args: unknown[]) => {
+      if (ms === 350 && typeof handler === 'function' && sessionStorage.getItem('hold-panel')) {
+        window.addEventListener('release-panel', () => handler(...args), { once: true })
+        return 0
+      }
+      return later(handler, ms, ...args)
+    }) as typeof window.setTimeout
+  })
+  const detail = page.getByTestId('detail')
+  const marked = page.getByTestId('marked')
+  const short = page.getByTestId('short')
+  await open(page, '/panel', 'Panel')
+  await detail.evaluate(el => el.scrollTop = 500)
+  await marked.evaluate(el => el.scrollTop = 300)
+  await page.evaluate(() => sessionStorage.setItem('hold-panel', '1'))
+  await navigate(page, 'other', 'Other')
+  await goBackTo(page, 'Panel')
+  await expect.poll(() => short.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Panel')
+  await expect.poll(() => short.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  await page.evaluate(() => window.dispatchEvent(new Event('release-panel')))
+  await expect.poll(() => detail.evaluate(el => el.scrollTop)).toBe(500)
+  await expect.poll(() => marked.evaluate(el => el.scrollTop)).toBe(300)
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Panel')
+  await expect.poll(() => short.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  await page.keyboard.press('Shift')
+  await page.evaluate(() => window.dispatchEvent(new Event('release-panel')))
+  await expect.poll(() => short.evaluate(el => el.scrollTop)).toBe(0)
+  expect(await detail.evaluate(el => el.scrollTop)).toBe(0)
 })

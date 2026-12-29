@@ -60,6 +60,58 @@ export function findContainers(selectors: readonly string[]): ScrollContainer[] 
   return containers
 }
 
+// Capture scans the page. On navigation only surviving scrollers need a reset:
+// a newly mounted element may already have been positioned by the app.
+export function findPageContainers(
+  page: Node | undefined,
+  roots: readonly Element[],
+  previous?: readonly Element[],
+): ScrollContainer[] {
+  const found = new Map<string, Element>()
+  const elements = previous
+    ? previous.filter(element => roots.some(root => root.contains(element)))
+    : roots.flatMap(element => [element, ...element.querySelectorAll('*')])
+  for (let element = page?.parentElement; element; element = element.parentElement)
+    elements.push(element)
+  for (const element of elements) {
+    // the document's scroller is `'window'`, and marked elements are found by their id
+    if ((element.scrollTop || element.scrollLeft) && element !== document.scrollingElement && !element.hasAttribute(CONTAINER_ATTRIBUTE))
+      found.set(pathTo(element), element)
+  }
+  return Array.from(found, ([id, element]) => ({ id, element }))
+}
+
+export function belongsToPage(element: Element, page: Node | undefined, roots: readonly Element[]) {
+  return !!page && (element.contains(page) || roots.some(root => root.contains(element)))
+}
+
+// A snapshot taken before hydration can include unrelated layout elements.
+export function resolvePagePaths(paths: readonly string[], page: Node | undefined, roots: readonly Element[]) {
+  const found: ScrollContainer[] = []
+  if (!page)
+    return found
+  for (const id of paths) {
+    const element = document.querySelector(id)
+    if (element && !element.hasAttribute(CONTAINER_ATTRIBUTE) && belongsToPage(element, page, roots))
+      found.push({ id, element })
+  }
+  return found
+}
+
+// Generated ids differ between visits, so the path counts siblings of the same tag
+function pathTo(element: Element) {
+  let path = ''
+  for (let node = element; node.parentElement; node = node.parentElement) {
+    let nth = 1
+    for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+      if (sibling.localName === node.localName)
+        nth++
+    }
+    path = `>${CSS.escape(node.localName)}:nth-of-type(${nth})${path}`
+  }
+  return `:root${path}`
+}
+
 export function captureScroll(containers: readonly ScrollContainer[]): ScrollSnapshot {
   const snapshot: ScrollSnapshot = {}
   for (const { id, element } of containers)
@@ -87,8 +139,21 @@ export function restoreScroll(
   containers: readonly ScrollContainer[],
   snapshot: ScrollSnapshot | undefined,
   hash: string,
-  { signal, settle = 3000 }: RestoreScrollOptions = {},
+  options: RestoreScrollOptions = {},
 ): void {
+  restoreTracked(containers, snapshot, hash, options)
+}
+
+/**
+ * Whether the most recent write is still ours when a saved path moves.
+ * @internal
+ */
+export function restoreTracked(
+  containers: readonly ScrollContainer[],
+  snapshot: ScrollSnapshot | undefined,
+  hash: string,
+  { signal, settle = 3000 }: RestoreScrollOptions,
+): () => boolean {
   const target = hash ? document.getElementById(hash.slice(1)) : null
   const targets = containers
     .filter(({ element }) => !target || !element.contains(target))
@@ -109,8 +174,10 @@ export function restoreScroll(
   target?.scrollIntoView({ block: 'start' })
   // Nothing moves a container off its start, so only the others need to settle
   const settling = targets.filter(({ position }) => position.top !== 0 || position.left !== 0)
+  const ownsPosition = () => targets.every(({ element, released, applied }) =>
+    !released && element.scrollTop === applied.top && element.scrollLeft === applied.left)
   if (settle === false || signal?.aborted || !settling.length)
-    return
+    return ownsPosition
 
   const restore = new AbortController()
   signal?.addEventListener('abort', () => restore.abort(), { signal: restore.signal })
@@ -197,6 +264,7 @@ export function restoreScroll(
     mutations.disconnect()
   })
   schedule()
+  return ownsPosition
 }
 
 /** Aborts `controller` on the first wheel, touch, pointer or key input. */

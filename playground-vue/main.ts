@@ -1,7 +1,7 @@
 import type { Component } from 'vue'
 import type { RouteRecordRaw } from 'vue-router'
 import type { FixtureRoute } from '../fixtures/routes'
-import { createApp } from 'vue'
+import { createApp, h } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { routes } from '../fixtures/routes'
 import { setupScrollRestoration } from '../src/runtime/index'
@@ -15,10 +15,23 @@ function toRecord({ path, page, redirect, meta, children }: FixtureRoute): Route
   return { path, meta, component: pages[`../fixtures/pages/${page}.vue`]!, children: children?.map(toRecord) }
 }
 
-const router = createRouter({ history: createWebHistory(), routes: routes.map(toRecord) })
+const functional = Object.assign(
+  () => h('h1', { 'data-testid': 'title', 'style': { height: '2000px' } }, 'Functional'),
+  { displayName: 'Functional' },
+)
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    ...routes.map(toRecord),
+    { path: '/functional', component: functional },
+    { path: '/group', children: [toRecord({ path: ':id', page: 'Panel' })] },
+  ],
+})
 router.beforeEach(to => !to.meta.blocked)
 // `vite build --mode without-restoration` shows plain Vue Router, for the README's comparisons
 if (import.meta.env.MODE !== 'without-restoration')
-  setupScrollRestoration(router, { containers: ['window', '[data-scroll-root]'] })
+  // `--mode zero-config` names no container, for the tests of the default
+  setupScrollRestoration(router, import.meta.env.MODE === 'zero-config' ? {} : { containers: ['window', '[data-scroll-root]'] })
 
 createApp(App).use(router).mount('#app')
