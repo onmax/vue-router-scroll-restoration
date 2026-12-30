@@ -193,30 +193,14 @@ export function restoreTracked(
   let active = false
   const owns = (item: typeof targets[number]) =>
     !item.released && (reached(item.element, item.applied) || (active && layoutClamp(item)))
-  let flush: (() => void) | undefined
-  const ownsPosition = () => {
-    flush?.()
-    return targets.every(owns)
-  }
   if (settle === false || signal?.aborted || !settling.length)
-    return ownsPosition
+    return () => targets.every(owns)
 
   const restore = new AbortController()
   signal?.addEventListener('abort', () => restore.abort(), { signal: restore.signal })
   active = true
   restore.signal.addEventListener('abort', () => active = false)
   abortOnInput(restore)
-  if (onPending) {
-    onPending((captured, bindings) => {
-      flush?.()
-      for (const item of settling) {
-        const current = bindings.find(({ id }) => id === item.id)
-        if ((!current || current.element === item.element) && owns(item))
-          captured[item.id] = item.position
-      }
-    })
-    restore.signal.addEventListener('abort', () => onPending(undefined))
-  }
   const timer = setTimeout(() => restore.abort(), settle)
   restore.signal.addEventListener('abort', () => clearTimeout(timer))
   // Content that loads above a restored position can move it without changing the height. The
@@ -281,7 +265,7 @@ export function restoreTracked(
     schedule()
   }
   const mutations = new MutationObserver(processRecords)
-  flush = () => {
+  const flush = () => {
     const records = mutations.takeRecords()
     if (records.length)
       processRecords(records)
@@ -303,7 +287,21 @@ export function restoreTracked(
     mutations.disconnect()
   })
   schedule()
-  return ownsPosition
+  if (onPending) {
+    onPending((captured, bindings) => {
+      flush()
+      for (const item of settling) {
+        const current = bindings.find(({ id }) => id === item.id)
+        if ((!current || current.element === item.element) && owns(item))
+          captured[item.id] = item.position
+      }
+    })
+    restore.signal.addEventListener('abort', () => onPending(undefined))
+  }
+  return () => {
+    flush()
+    return targets.every(owns)
+  }
 }
 
 /** Aborts `controller` on the first wheel, touch, pointer or key input. */
