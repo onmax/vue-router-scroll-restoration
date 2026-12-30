@@ -343,6 +343,12 @@ test('5. Forward to an interrupted async page starts at the top', async ({ page 
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   await expect(page.locator(title)).toHaveText('Long')
   await expectTop(page, 800)
+  if (!info.project.name.includes('-zero')) {
+    // The shared layout still belongs to Long while Async is loading.
+    await page.keyboard.press('Shift')
+    await scrollTo(page, 500)
+    await expect(page.locator(title)).toHaveText('Long')
+  }
   await goBackTo(page, 'Long')
   await page.waitForURL('**/long?wait-for-async')
   await expectTop(page, 800)

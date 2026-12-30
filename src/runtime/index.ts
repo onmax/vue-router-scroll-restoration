@@ -154,8 +154,13 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     if (!shared && !traverse && !reload)
       store.delete(currentKey)
 
-    if (unchanged)
+    if (unchanged) {
+      if (pendingNamed) {
+        pendingNamed.snapshot = store.get(currentKey)
+        pendingNamed.moved.clear()
+      }
       return
+    }
     initialPage = first
     pendingNamed?.finish()
     const scrollToTop = to.meta.scrollToTop
@@ -190,6 +195,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     function moved(event: Event) {
       if (!controller.signal.aborted || !pendingNamed)
         return
+      // A shared layout can still be scrolling around the outgoing Suspense view.
+      if (router.currentRoute.value.matched.some(record => record.components?.default) && !scope().page)
+        return
       const target = event.target === document ? document.scrollingElement : event.target
       for (const { id, element } of findContainers(containers)) {
         if (element === target)
@@ -204,7 +212,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     ready(to, from).then(async () => {
       const { signal } = controller
       // A cancelled restore never applied its snapshot, even after readiness.
-      if (!signal.aborted || !snapshot)
+      if (!signal.aborted || !pendingNamed?.snapshot)
         endWait()
       if (signal.aborted)
         return
@@ -327,6 +335,11 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   router.beforeEach((to, from) => {
     capture()
     if (!samePlace(to, from)) {
+      if (named) {
+        const { page, component } = scope()
+        if (page)
+          left = { page, component }
+      }
       restoring?.abort()
       stopWatching?.()
       preservePending = undefined
