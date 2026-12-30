@@ -64,8 +64,13 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   const entry = () => routerHistory.state.position as number
 
   router.options.scrollBehavior = undefined
-  if (containers.includes(WINDOW))
+  if (containers.includes(WINDOW)) {
     history.scrollRestoration = 'manual'
+    // The browser puts the window of a reloaded page back before the app starts. Not on
+    // `beforeunload`: a download or a cancelled prompt fires it too, and the page stays.
+    window.addEventListener('pagehide', () => history.scrollRestoration = 'auto')
+    window.addEventListener('pageshow', () => history.scrollRestoration = 'manual')
+  }
 
   // Prefixed keys keep snapshots readable across application updates.
   let currentKey: string | undefined

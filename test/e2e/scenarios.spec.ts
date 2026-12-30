@@ -888,6 +888,40 @@ test('12. reload restores the history entry position', async ({ page }) => {
   await expectTop(page, 1800)
 })
 
+test('12. reload restores the window before a server-rendered app starts', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('nuxt'), 'The Vite playground renders nothing before it mounts.')
+  await page.addInitScript(() => {
+    const style = document.createElement('style')
+    style.textContent = 'body { min-height: 2100px; } .layout { position: fixed; inset: 0; }'
+    new MutationObserver((_, observer) => {
+      if (document.head) {
+        observer.disconnect()
+        document.head.append(style)
+      }
+    }).observe(document, { childList: true, subtree: true })
+  })
+  await open(page, '/long', 'Long')
+  await page.evaluate(() => window.scrollTo(0, 900))
+  await page.route('**/_nuxt/**.js', route => route.abort())
+  await page.reload()
+  await expect(page.locator(title)).toHaveText('Long')
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(900)
+})
+
+test('12. a download keeps the browser from moving the page', async ({ page }, info) => {
+  test.skip(info.project.name.endsWith('webkit'), 'WebKit starts no download from a routed response.')
+  await page.route('**/report.csv', route => route.fulfill({ body: 'a,b', headers: { 'content-disposition': 'attachment; filename=report.csv' } }))
+  await open(page, '/long', 'Long')
+  const download = page.waitForEvent('download')
+  await page.evaluate(() => {
+    const link = Object.assign(document.createElement('a'), { href: '/report.csv' })
+    document.body.append(link)
+    link.click()
+  })
+  await download
+  expect(await page.evaluate(() => history.scrollRestoration)).toBe('manual')
+})
+
 test('12. restores a history snapshot persisted by the previous runtime', async ({ page }, info) => {
   test.skip(info.project.name.includes('-zero'), 'The snapshot is keyed by a named container.')
   await page.addInitScript(() => {
