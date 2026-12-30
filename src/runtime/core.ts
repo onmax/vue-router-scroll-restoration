@@ -176,9 +176,17 @@ export function restoreTracked(
   target?.scrollIntoView({ block: 'start' })
   // Nothing moves a container off its start, so only the others need to settle
   const settling = targets.filter(({ position }) => position.top !== 0 || position.left !== 0)
-  const layoutClamp = ({ element, position, shortened, applied }: typeof targets[number]) => {
-    const back = element.scrollTop < applied.top - 1 || element.scrollLeft < applied.left - 1
-    return (shortened && back) || clamped(element, position)
+  const layoutClamp = ({ element, position, shortened, applied, height, width }: typeof targets[number]) => {
+    const resized = element.scrollHeight !== height || element.scrollWidth !== width
+    // A clamp on one axis must not overwrite an app scroll on the other.
+    const canRetry = (offset: number, desired: number, previous: number, limit: number) =>
+      Math.abs(offset - desired) < 1
+      || (resized && Math.abs(offset - previous) < 1)
+      || (shortened && short(offset, previous))
+      || (short(offset, desired) && Math.abs(offset) >= limit - 1)
+    const vertical = canRetry(element.scrollTop, position.top, applied.top, element.scrollHeight - element.clientHeight)
+    const horizontal = canRetry(element.scrollLeft, position.left, applied.left, element.scrollWidth - element.clientWidth)
+    return vertical && horizontal
   }
   let active = false
   const owns = (item: typeof targets[number]) =>
@@ -218,7 +226,6 @@ export function restoreTracked(
     pending = undefined
     for (const item of settling) {
       const { element, position } = item
-      const resized = element.scrollHeight !== item.height || element.scrollWidth !== item.width
       const wasClamped = layoutClamp(item)
       item.height = element.scrollHeight
       item.width = element.scrollWidth
@@ -231,7 +238,7 @@ export function restoreTracked(
       // browser doesn't tell that from an app scroll in the same frame; one that follows user input
       // has already ended the restore. Any other move away from the last applied position belongs to
       // the app or the user.
-      if ((resized && reached(element, item.applied)) || wasClamped) {
+      if (wasClamped) {
         jump(element, position)
         item.applied = { left: element.scrollLeft, top: element.scrollTop }
       }
@@ -336,8 +343,7 @@ function reached(element: Element, { left, top }: ScrollPosition) {
   return Math.abs(element.scrollTop - top) < 1 && Math.abs(element.scrollLeft - left) < 1
 }
 
-/** The container scrolled as far as its content allows, short of the position. */
-function clamped(element: Element, { left, top }: ScrollPosition) {
-  return (element.scrollTop < top - 1 && element.scrollTop >= element.scrollHeight - element.clientHeight - 1)
-    || (element.scrollLeft < left - 1 && element.scrollLeft >= element.scrollWidth - element.clientWidth - 1)
+/** Closer to the start than `position`. Right-to-left and reversed scrollers count down from 0. */
+function short(offset: number, position: number) {
+  return Math.abs(offset) <= Math.abs(position) - 1
 }
