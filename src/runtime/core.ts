@@ -144,6 +144,9 @@ export function restoreScroll(
   restoreTracked(containers, snapshot, hash, options)
 }
 
+// A late binding can share a scroller with an already settling selector.
+const anchoring = new WeakMap<HTMLElement, { previous: string, count: number }>()
+
 export type PreservePending = (captured: ScrollSnapshot, bindings: readonly ScrollContainer[]) => void
 
 /**
@@ -208,9 +211,17 @@ export function restoreTracked(
   for (const element of new Set(settling.map(({ element }) => element))) {
     if (!(element instanceof HTMLElement))
       continue
-    const previous = element.style.overflowAnchor
+    const state = anchoring.get(element) ?? { previous: element.style.overflowAnchor, count: 0 }
+    state.count++
+    anchoring.set(element, state)
     element.style.overflowAnchor = 'none'
-    restore.signal.addEventListener('abort', () => element.style.overflowAnchor = previous)
+    restore.signal.addEventListener('abort', () => {
+      state.count--
+      if (!state.count) {
+        anchoring.delete(element)
+        element.style.overflowAnchor = state.previous
+      }
+    })
   }
 
   let pending: number | undefined

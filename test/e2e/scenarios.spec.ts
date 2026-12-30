@@ -393,7 +393,7 @@ test('6. user input while the page is still loading cancels its restore', async 
 })
 
 for (const ending of ['input', 'navigation', 'timeout']) {
-  test(`6. restores anchoring for a container matched twice after ${ending}`, async ({ page }) => {
+  test(`6. restores anchoring for a container matched twice after ${ending}`, async ({ page }, info) => {
     await open(page, '/long', 'Long')
     await page.locator(root).evaluate((el) => {
       el.setAttribute('data-scroll-restoration-id', 'pane')
@@ -402,8 +402,13 @@ for (const ending of ['input', 'navigation', 'timeout']) {
     })
     await scrollTo(page, 1200)
     await navigate(page, 'other', 'Other')
+    const late = ending === 'navigation' && !info.project.name.includes('-zero')
+    if (late)
+      await page.locator(root).evaluate(el => el.removeAttribute('data-scroll-restoration-id'))
     await goBackTo(page, 'Long')
     await expectTop(page, 1200)
+    if (late)
+      await page.locator(root).evaluate(el => el.setAttribute('data-scroll-restoration-id', 'pane'))
     const anchoring = () => page.locator(root).evaluate(el => (el as HTMLElement).style.overflowAnchor)
     await expect.poll(anchoring).toBe('none')
 
