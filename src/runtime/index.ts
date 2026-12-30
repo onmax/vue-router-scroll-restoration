@@ -154,7 +154,11 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     if (!shared && !traverse && !reload)
       store.delete(currentKey)
 
-    if (unchanged) {
+    if (unchanged && traverse && pendingNamed && restoring && !restoring.signal.aborted) {
+      // Restart readiness for the selected entry so settling also uses its snapshot.
+      restoring.abort()
+    }
+    else if (unchanged) {
       if (pendingNamed) {
         pendingNamed.snapshot = store.get(currentKey)
         pendingNamed.moved.clear()

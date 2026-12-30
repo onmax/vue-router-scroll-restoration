@@ -686,6 +686,20 @@ test('8. query-only filter changes keep position', async ({ page }) => {
   await expectTop(page, saved)
 })
 
+test('8. Back twice before readiness restores the selected query entry', async ({ page }, info) => {
+  test.skip(!/^vue-(?:chromium|webkit)$/.test(info.project.name), 'Uses the delayed ready hook for named containers.')
+  await open(page, '/filters?status=a&slow-ready', 'Filters: a')
+  await scrollTo(page, 800)
+  await page.getByTestId('filter-b').dispatchEvent('click')
+  await expect(page.locator(title)).toHaveText('Filters: b')
+  await scrollTo(page, 1200)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Filters: b')
+  await goBackTo(page, 'Filters: a')
+  await expectTop(page, 800)
+})
+
 test('8. the entry a query change leaves keeps its own position', async ({ page }) => {
   await open(page, '/filters?status=a', 'Filters: a')
   await page.getByTestId('filter-b').scrollIntoViewIfNeeded()
