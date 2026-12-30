@@ -363,6 +363,7 @@ test('restoreScroll applies saved positions once, sends the rest to the top and 
 
 test('a queued reset from the previous page does not cancel a shared position', () => {
   class Scroller extends EventTarget {
+    style = { overflowAnchor: '' }
     scrollTop = 900
     scrollLeft = 0
 
@@ -373,6 +374,7 @@ test('a queued reset from the previous page does not cancel a shared position', 
   const root = new Scroller()
   const fakes = {
     Element: Scroller,
+    HTMLElement: Scroller,
     window: root,
     document: { querySelectorAll: () => [root] },
     MutationObserver: class {
@@ -385,7 +387,7 @@ test('a queued reset from the previous page does not cancel a shared position', 
     jump(root, { top: 0, left: 0 })
     const moves = followMoves()
     moves.accept([{ id: 'list', element: root }])
-    root.dispatchEvent(new Event('focusin'))
+    root.dispatchEvent(new Event('focusout'))
     assert.equal(moves.cancelled, true)
     assert.equal(moves.signal.aborted, false)
     root.dispatchEvent(new Event('scroll'))
@@ -393,5 +395,13 @@ test('a queued reset from the previous page does not cancel a shared position', 
     // An additional round trip to zero still cancels the jump.
     root.dispatchEvent(new Event('scroll'))
     assert.equal(moves.moved, true)
+
+    const section = { parentElement: root, scrollIntoView: () => root.scrollTop = 500 }
+    globalThis.document.getElementById = () => section
+    restoreScroll([], undefined, '#section')
+    const next = followMoves()
+    root.dispatchEvent(new Event('scroll'))
+    assert.equal(next.moved, false)
+    next.stop()
   })
 })

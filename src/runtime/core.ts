@@ -231,6 +231,7 @@ export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
     places.clear()
   })
   window.addEventListener('click', cancelJump, { capture: true, signal: moves.signal })
+  window.addEventListener('focusout', cancelJump, { capture: true, signal: moves.signal })
   window.addEventListener('focusin', cancelJump, { capture: true, signal: moves.signal })
   window.addEventListener('scroll', ({ target }) => {
     const element = target === document ? document.scrollingElement : target
@@ -282,7 +283,7 @@ export function awaitSection(id: string, settle: number, moves: Moves) {
         return
       moves.check()
       if (!moves.signal.aborted)
-        target.scrollIntoView({ block: 'start' })
+        jumpToSection(target)
       moves.stop()
     })
   })
@@ -336,7 +337,8 @@ export function restoreTracked(
       }
     })
   // scroll-margin-top on the target sets the offset
-  target?.scrollIntoView({ block: 'start' })
+  if (target)
+    jumpToSection(target)
   // Nothing moves a container off its start, so only the others need to settle
   const settling = targets.filter(({ position }) => position.top !== 0 || position.left !== 0)
   const layoutClamp = ({ element, position, shortened, applied, height, width }: typeof targets[number]) => {
@@ -536,6 +538,19 @@ const pendingJumps = new WeakMap<Element, ScrollPosition>()
 export function jump(element: Element, position: ScrollPosition) {
   const before = { left: element.scrollLeft, top: element.scrollTop }
   element.scrollTo({ ...position, behavior: 'instant' })
+  rememberJump(element, before)
+}
+
+function jumpToSection(target: Element) {
+  const ancestors = new Map<Element, ScrollPosition>()
+  for (let el = target.parentElement; el; el = el.parentElement)
+    ancestors.set(el, { left: el.scrollLeft, top: el.scrollTop })
+  target.scrollIntoView({ block: 'start' })
+  for (const [element, before] of ancestors)
+    rememberJump(element, before)
+}
+
+function rememberJump(element: Element, before: ScrollPosition) {
   if (!reached(element, before)) {
     const applied = { left: element.scrollLeft, top: element.scrollTop }
     pendingJumps.set(element, applied)
