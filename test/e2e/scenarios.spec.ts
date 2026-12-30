@@ -385,6 +385,28 @@ test('7. Forward while late content is settling keeps the target for the next Ba
   await expectTop(page, 3500)
 })
 
+for (const top of [0, 400]) {
+  test(`7. interrupted Back keeps the window target with element offset ${top}`, async ({ page }) => {
+    await open(page, '/long', 'Long')
+    await page.addStyleTag({ content: 'html, body { height: auto; min-height: var(--height, 2100px); } .layout { position: fixed; inset: 0; }' })
+    await scrollTo(page, top)
+    const windowTop = () => page.evaluate(() => Math.round(window.scrollY))
+    await page.evaluate(() => window.scrollTo(0, 900))
+    await expect.poll(windowTop).toBe(900)
+    await navigate(page, 'other', 'Other')
+    await expect.poll(windowTop).toBe(0)
+    await page.evaluate(() => document.documentElement.style.setProperty('--height', '1000px'))
+    await goBackTo(page, 'Long')
+    await expect.poll(windowTop).toBe(300)
+    await goForwardTo(page, 'Other')
+    await expect.poll(windowTop).toBe(0)
+    await page.evaluate(() => document.documentElement.style.removeProperty('--height'))
+    await goBackTo(page, 'Long')
+    await expect.poll(windowTop).toBe(900)
+    await expectTop(page, top)
+  })
+}
+
 test('7. Forward before the page is ready keeps the position for the next Back', async ({ page }, info) => {
   test.skip(!info.project.name.startsWith('nuxt-'), 'Nuxt waits for page:loading:end before restoring.')
   await open(page, '/late', 'Late')

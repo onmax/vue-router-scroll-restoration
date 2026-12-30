@@ -3,7 +3,7 @@ import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } f
 import type { ComponentPublicInstance, VNode } from 'vue'
 import { isVNode, nextTick } from 'vue'
 import { START_LOCATION } from 'vue-router'
-import { abortOnInput, belongsToPage, captureScroll, createScrollStore, findContainers, findPageContainers, resolvePagePaths, restoreScroll, restoreTracked, WINDOW } from './core'
+import { abortOnInput, belongsToPage, captureScroll, createScrollStore, findContainers, findPageContainers, resolvePagePaths, restoreTracked, WINDOW } from './core'
 
 export type { ScrollPosition, ScrollSnapshot } from './core'
 
@@ -170,10 +170,13 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       }
       preservePending = undefined
       const found = findContainers(containers)
-      if (named) {
-        restoreTracked(found, snapshot, hash, { signal, settle }, (pending) => {
+      const restore = (targets: typeof found) => {
+        restoreTracked(targets, snapshot, hash, { signal, settle }, (pending) => {
           preservePending = pending
         })
+      }
+      if (named) {
+        restore(found)
         return
       }
 
@@ -188,12 +191,15 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         belongsToPage(element, page, roots) && (marked.has(id) || (element !== page && element.contains(page ?? null)) || leaving.includes(element))
       ))
       if (!ids.length || settle === false || hash) {
-        restoreScroll([...scoped, ...saved, ...resets], snapshot, hash, { signal, settle })
+        restore([...scoped, ...saved, ...resets])
         return
       }
 
       const initial = scoped.filter(({ id }) => !marked.has(id))
-      restoreScroll([...initial, ...resets], snapshot, '', { signal, settle })
+      let preserveInitial: ((captured: ScrollSnapshot) => void) | undefined
+      restoreTracked([...initial, ...resets], snapshot, '', { signal, settle }, (pending) => {
+        preserveInitial = pending
+      })
       // A late sibling can take a placeholder's path while the original
       // element stays connected. Stop the old restore before rebinding it.
       const duration = settle ?? 3000
@@ -222,6 +228,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       }
       bind([...saved, ...scoped.filter(({ id }) => marked.has(id))], duration)
       preservePending = (captured) => {
+        preserveInitial?.(captured)
         for (const id of ids) {
           const item = bound.get(id)
           const position = snapshot?.[id]
