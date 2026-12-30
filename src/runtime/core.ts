@@ -159,7 +159,7 @@ export function restoreTracked(
     .filter(({ element }) => !target || !element.contains(target))
     .map(({ id, element }) => {
       const position = snapshot?.[id] ?? { left: 0, top: 0 }
-      element.scrollTo(position)
+      jump(element, position)
       return {
         element,
         position,
@@ -221,7 +221,7 @@ export function restoreTracked(
       const vertical = canRetry(element.scrollTop, position.top, item.applied.top, element.scrollHeight - element.clientHeight)
       const horizontal = canRetry(element.scrollLeft, position.left, item.applied.left, element.scrollWidth - element.clientWidth)
       if (vertical && horizontal) {
-        element.scrollTo(position)
+        jump(element, position)
         item.applied = { left: element.scrollLeft, top: element.scrollTop }
       }
       else
@@ -314,6 +314,11 @@ export function createScrollStore(storageKey: string, limit = 100): ScrollStore 
       }
     },
   }
+}
+
+/** Scrolls at once, also where CSS sets `scroll-behavior: smooth`. */
+export function jump(element: Element, position: ScrollPosition) {
+  element.scrollTo({ ...position, behavior: 'instant' })
 }
 
 function reached(element: Element, { left, top }: ScrollPosition) {
