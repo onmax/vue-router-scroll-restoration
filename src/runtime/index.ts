@@ -138,6 +138,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     const scrollKey = to.matched.at(-1)?.meta.scrollKey
     const shared = typeof scrollKey === 'function' ? scrollKey(to) : scrollKey
     currentKey = shared ? `key:${shared}` : `entry:${entry()}`
+    // An interrupted push may never capture a replacement for a pruned entry.
+    if (!shared && !traverse && !reload)
+      store.delete(currentKey)
 
     if (samePlace(to, from))
       return

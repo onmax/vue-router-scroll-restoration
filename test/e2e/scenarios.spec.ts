@@ -304,6 +304,11 @@ test('5. Forward to an interrupted async page starts at the top', async ({ page 
   test.skip(!info.project.name.startsWith('vue-zero'), 'Exercise RouterView with automatic containers.')
   await open(page, '/long', 'Long')
   await scrollTo(page, 800)
+  // The next push reuses the history position of Other.
+  await navigate(page, 'other', 'Other')
+  await scrollTo(page, 1200)
+  await goBackTo(page, 'Long')
+  await expectTop(page, 800)
   await page.getByTestId('nav-async').evaluate((el: HTMLElement) => el.click())
   await page.waitForURL('**/async')
   await expect(page.locator(title)).toHaveText('Long')
