@@ -431,31 +431,41 @@ test('7. a new navigation cancels a pending restore', async ({ page }) => {
   await expectTop(page, 800)
 })
 
-test('7. Forward while a named container is missing keeps its position', async ({ page }, info) => {
-  test.skip(info.project.name.includes('-zero'), 'The panel is outside the routed page.')
-  await open(page, '/long', 'Long')
-  const mount = () => page.evaluate(() => {
-    const panel = document.createElement('div')
-    panel.dataset.scrollRestorationId = 'temporary'
-    panel.style.cssText = 'position:fixed; height:100px; overflow:auto; pointer-events:none'
-    panel.innerHTML = '<div style="height:1000px"></div>'
-    document.body.append(panel)
+for (const lateMount of [false, true]) {
+  test(`7. Forward keeps the position of a ${lateMount ? 'late-mounted' : 'missing'} named container`, async ({ page }, info) => {
+    test.skip(info.project.name.includes('-zero'), 'The panel is outside the routed page.')
+    await open(page, '/long', 'Long')
+    const mount = () => page.evaluate(() => {
+      const panel = document.createElement('div')
+      panel.dataset.scrollRestorationId = 'temporary'
+      panel.style.cssText = 'position:fixed; height:100px; overflow:auto; pointer-events:none'
+      panel.innerHTML = '<div style="height:1000px"></div>'
+      document.body.append(panel)
+    })
+    const panel = page.locator('[data-scroll-restoration-id="temporary"]')
+    await mount()
+    await panel.evaluate(el => el.scrollTop = 500)
+    await scrollTo(page, 1200)
+    await navigate(page, 'other', 'Other')
+    await expectTop(page, 0)
+    await panel.evaluate(el => el.remove())
+    await goBackTo(page, 'Long')
+    await expectTop(page, 1200)
+    if (lateMount) {
+      await mount()
+      await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(500)
+      await panel.evaluate(el => el.firstElementChild!.setAttribute('style', 'height:200px'))
+      await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(100)
+    }
+    await goForwardTo(page, 'Other')
+    await expectTop(page, 0)
+    if (lateMount)
+      await panel.evaluate(el => el.remove())
+    await mount()
+    await goBackTo(page, 'Long')
+    await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(500)
   })
-  const panel = page.locator('[data-scroll-restoration-id="temporary"]')
-  await mount()
-  await panel.evaluate(el => el.scrollTop = 500)
-  await scrollTo(page, 1200)
-  await navigate(page, 'other', 'Other')
-  await expectTop(page, 0)
-  await panel.evaluate(el => el.remove())
-  await goBackTo(page, 'Long')
-  await expectTop(page, 1200)
-  await goForwardTo(page, 'Other')
-  await expectTop(page, 0)
-  await mount()
-  await goBackTo(page, 'Long')
-  await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(500)
-})
+}
 
 test('7. capture preserves the target when content shrinks before the next frame', async ({ page }) => {
   await restoreLong(page)

@@ -176,23 +176,13 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         })
       }
       if (named) {
-        const missing = Object.entries(snapshot ?? {}).filter(([id]) => !found.some(container => container.id === id))
-        if (settle === false || !missing.length) {
+        const missing = Object.keys(snapshot ?? {}).filter(id => !found.some(container => container.id === id))
+        if (settle === false || !missing.length || hash) {
           restore(found)
           return
         }
-        const deadline = performance.now() + (settle ?? 3000)
-        let preserveFound: PreservePending | undefined
-        restoreTracked(found, snapshot, hash, { signal, settle }, (pending) => {
-          preserveFound = pending
-        })
-        preservePending = (captured, bindings) => {
-          preserveFound?.(captured, bindings)
-          if (!signal.aborted && performance.now() < deadline) {
-            for (const [id, position] of missing)
-              captured[id] ??= position
-          }
-        }
+        watchContainers(found, missing, [], settle ?? 3000, () =>
+          findContainers(containers).filter(({ id }) => missing.includes(id)))
         return
       }
 
@@ -212,79 +202,91 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       }
 
       const initial = scoped.filter(({ id }) => !marked.has(id))
-      let preserveInitial: PreservePending | undefined
-      restoreTracked([...initial, ...resets], snapshot, '', { signal, settle }, (pending) => {
-        preserveInitial = pending
-      })
-      // A late sibling can take a placeholder's path while the original
-      // element stays connected. Stop the old restore before rebinding it.
-      const duration = settle ?? 3000
-      const deadline = performance.now() + duration
-      const bound = new Map<string, { element: Element, controller: AbortController, left: number, top: number, ownsPosition: () => boolean }>()
-      function bind(matches: typeof saved, remaining: number) {
-        const next = new Map(matches.map(({ id, element }) => [id, element]))
-        for (const [id, old] of bound) {
-          if (next.get(id) === old.element)
-            continue
-          old.controller.abort()
-          bound.delete(id)
-          if (old.element.isConnected && old.ownsPosition())
-            jump(old.element, { left: old.left, top: old.top })
-        }
-        if (signal.aborted)
-          return
-        for (const [id, element] of next) {
-          if (bound.has(id))
-            continue
-          const local = new AbortController()
-          const { scrollLeft: left, scrollTop: top } = element
-          const ownsPosition = restoreTracked([{ id, element }], snapshot, '', { signal: local.signal, settle: remaining })
-          bound.set(id, { element, controller: local, left, top, ownsPosition })
-        }
-      }
-      bind([...saved, ...scoped.filter(({ id }) => marked.has(id))], duration)
-      preservePending = (captured, bindings) => {
-        preserveInitial?.(captured, bindings)
-        for (const id of ids) {
-          const item = bound.get(id)
-          const position = snapshot?.[id]
-          const current = bindings.find(binding => binding.id === id)
-          if (current && current.element !== item?.element)
-            continue
-          if (position && (item ? item.ownsPosition() : !captured[id]))
-            captured[id] = position
-        }
-      }
-      const observer = new MutationObserver(() => {
-        const remaining = deadline - performance.now()
-        if (remaining <= 0)
-          return
+      const matchesNow = [...saved, ...scoped.filter(({ id }) => marked.has(id))]
+      watchContainers([...initial, ...resets], ids, matchesNow, settle ?? 3000, () => {
         const current = scope()
         const matches = resolvePagePaths(paths, current.page, current.roots)
         if (marked.size) {
           matches.push(...findContainers([]).filter(({ id, element }) =>
             marked.has(id) && belongsToPage(element, current.page, current.roots)))
         }
-        bind(matches, remaining)
+        return matches
       })
-      const timer = setTimeout(stop, duration)
-      function cancelWrites() {
-        for (const item of bound.values())
-          item.controller.abort()
+
+      function watchContainers(
+        present: typeof found,
+        trackedIds: string[],
+        firstMatches: typeof found,
+        duration: number,
+        resolve: () => typeof found,
+      ) {
+        let preserveInitial: PreservePending | undefined
+        restoreTracked(present, snapshot, '', { signal, settle }, (pending) => {
+          preserveInitial = pending
+        })
+        // A late sibling can take a placeholder's path while the original
+        // element stays connected. Stop the old restore before rebinding it.
+        const deadline = performance.now() + duration
+        const bound = new Map<string, { element: Element, controller: AbortController, left: number, top: number, ownsPosition: () => boolean }>()
+        function bind(matches: typeof found, remaining: number) {
+          const next = new Map(matches.map(({ id, element }) => [id, element]))
+          for (const [id, old] of bound) {
+            if (next.get(id) === old.element)
+              continue
+            old.controller.abort()
+            bound.delete(id)
+            if (old.element.isConnected && old.ownsPosition())
+              jump(old.element, { left: old.left, top: old.top })
+          }
+          if (signal.aborted)
+            return
+          for (const [id, element] of next) {
+            if (bound.has(id))
+              continue
+            const local = new AbortController()
+            const { scrollLeft: left, scrollTop: top } = element
+            const ownsPosition = restoreTracked([{ id, element }], snapshot, '', { signal: local.signal, settle: remaining })
+            bound.set(id, { element, controller: local, left, top, ownsPosition })
+          }
+        }
+        bind(firstMatches, duration)
+        preservePending = (captured, bindings) => {
+          preserveInitial?.(captured, bindings)
+          for (const id of trackedIds) {
+            const item = bound.get(id)
+            const position = snapshot?.[id]
+            const current = bindings.find(binding => binding.id === id)
+            if (current && current.element !== item?.element)
+              continue
+            if (position && (item ? item.ownsPosition() : !captured[id]))
+              captured[id] = position
+          }
+        }
+        const observer = new MutationObserver(() => {
+          const remaining = deadline - performance.now()
+          if (remaining <= 0)
+            return
+          bind(resolve(), remaining)
+        })
+        const timer = setTimeout(stop, duration)
+        function cancelWrites() {
+          for (const item of bound.values())
+            item.controller.abort()
+        }
+        function stop() {
+          cancelWrites()
+          stopWatching = undefined
+          preservePending = undefined
+          clearTimeout(timer)
+          observer.disconnect()
+          signal.removeEventListener('abort', named ? stop : cancelWrites)
+        }
+        // Input cancels writes, but a late insertion can still reveal a
+        // temporary binding that needs to be undone before the deadline.
+        stopWatching = stop
+        signal.addEventListener('abort', named ? stop : cancelWrites, { once: true })
+        observer.observe(document.body, { childList: true, subtree: true, attributes: !!named })
       }
-      function stop() {
-        cancelWrites()
-        stopWatching = undefined
-        preservePending = undefined
-        clearTimeout(timer)
-        observer.disconnect()
-        signal.removeEventListener('abort', cancelWrites)
-      }
-      // Input cancels writes, but a late insertion can still reveal a
-      // temporary binding that needs to be undone before the deadline.
-      stopWatching = stop
-      signal.addEventListener('abort', cancelWrites)
-      observer.observe(document.body, { childList: true, subtree: true })
     })
   }
 
