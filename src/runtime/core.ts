@@ -212,7 +212,7 @@ export function restoreTracked(
       // browser doesn't tell that from an app scroll in the same frame; one that follows user input
       // has already ended the restore. Any other move away from the last applied position belongs to
       // the app or the user.
-      const back = element.scrollTop < item.applied.top - 1 || element.scrollLeft < item.applied.left - 1
+      const back = short(element.scrollTop, item.applied.top) || short(element.scrollLeft, item.applied.left)
       if ((resized && reached(element, item.applied)) || (shortened && back) || clamped(element, position)) {
         element.scrollTo(position)
         item.applied = { left: element.scrollLeft, top: element.scrollTop }
@@ -315,6 +315,11 @@ function reached(element: Element, { left, top }: ScrollPosition) {
 
 /** The container scrolled as far as its content allows, short of the position. */
 function clamped(element: Element, { left, top }: ScrollPosition) {
-  return (element.scrollTop < top - 1 && element.scrollTop >= element.scrollHeight - element.clientHeight - 1)
-    || (element.scrollLeft < left - 1 && element.scrollLeft >= element.scrollWidth - element.clientWidth - 1)
+  return (short(element.scrollTop, top) && !short(element.scrollTop, element.scrollHeight - element.clientHeight))
+    || (short(element.scrollLeft, left) && !short(element.scrollLeft, element.scrollWidth - element.clientWidth))
+}
+
+/** Closer to the start than `position`. Right-to-left and reversed scrollers count down from 0. */
+function short(offset: number, position: number) {
+  return Math.abs(offset) < Math.abs(position) - 1
 }

@@ -179,6 +179,17 @@ test('4. late content restores after both growth stages', async ({ page }) => {
   await expectTop(page, 3500)
 })
 
+test('4. late content restores in a reversed scroller', async ({ page }) => {
+  await open(page, '/late', 'Late')
+  await page.addStyleTag({ content: '[data-scroll-root] { display: flex; flex-direction: column-reverse; }' })
+  await lateContentArrived(page)
+  await scrollTo(page, -3500)
+  await navigate(page, 'other', 'Other')
+  await goBackTo(page, 'Late')
+  await lateContentArrived(page)
+  await expectTop(page, -3500)
+})
+
 test('4. content that moves the saved position without changing the height restores', async ({ page }) => {
   await open(page, '/shift', 'Shift')
   await expect(page.getByTestId('shift-shown')).toBeAttached()
