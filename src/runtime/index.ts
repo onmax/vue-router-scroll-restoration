@@ -3,7 +3,7 @@ import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } f
 import type { ComponentInternalInstance, ComponentPublicInstance, VNode } from 'vue'
 import { isVNode, nextTick } from 'vue'
 import { START_LOCATION } from 'vue-router'
-import { abortOnInput, belongsToPage, captureScroll, createScrollStore, findContainers, findPageContainers, jump, resolvePagePaths, restoreTracked, WINDOW } from './core'
+import { abortOnInput, belongsToPage, captureScroll, CONTAINER_ATTRIBUTE, createScrollStore, findContainers, findPageContainers, jump, resolvePagePaths, restoreTracked, WINDOW } from './core'
 
 export type { ScrollPosition, ScrollSnapshot } from './core'
 
@@ -388,7 +388,12 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
             }, { capture: true, passive: true, signal: stay.signal })
           }, { signal: stay.signal })
         }
-        observer.observe(document.body, { childList: true, subtree: true, attributes: !!named })
+        observer.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: !!named || trackedIds.some(stable),
+          attributeFilter: !named && trackedIds.some(stable) ? [CONTAINER_ATTRIBUTE] : undefined,
+        })
       }
     })
   }
