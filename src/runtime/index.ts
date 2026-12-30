@@ -176,13 +176,15 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         })
       }
       if (named) {
-        const missing = Object.keys(snapshot ?? {}).filter(id => !found.some(container => container.id === id))
-        if (settle === false || !missing.length || hash) {
+        // A loading view can replace even a selector that matched at ready().
+        const tracked = Object.keys(snapshot ?? {}).filter(id => id !== WINDOW && (snapshot?.[id]?.top || snapshot?.[id]?.left))
+        if (settle === false || !tracked.length || hash) {
           restore(found)
           return
         }
-        watchContainers(found, missing, [], settle ?? 3000, () =>
-          findContainers(containers).filter(({ id }) => missing.includes(id)))
+        const matches = (items: typeof found) => items.filter(({ id }) => tracked.includes(id))
+        watchContainers(found.filter(({ id }) => !tracked.includes(id)), tracked, matches(found), settle ?? 3000, () =>
+          matches(findContainers(containers)))
         return
       }
 
@@ -228,11 +230,14 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         // element stays connected. Stop the old restore before rebinding it.
         const deadline = performance.now() + duration
         const bound = new Map<string, { element: Element, controller: AbortController, left: number, top: number, ownsPosition: () => boolean }>()
+        const released = new Set<string>()
         function bind(matches: typeof found, remaining: number) {
           const next = new Map(matches.map(({ id, element }) => [id, element]))
           for (const [id, old] of bound) {
             if (next.get(id) === old.element)
               continue
+            if (named && !old.ownsPosition())
+              released.add(id)
             old.controller.abort()
             bound.delete(id)
             if (old.element.isConnected && old.ownsPosition())
@@ -241,7 +246,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
           if (signal.aborted)
             return
           for (const [id, element] of next) {
-            if (bound.has(id))
+            if (named && matches !== firstMatches && !bound.has(id) && (element.scrollLeft || element.scrollTop))
+              released.add(id)
+            if (bound.has(id) || released.has(id))
               continue
             const local = new AbortController()
             const { scrollLeft: left, scrollTop: top } = element
@@ -253,6 +260,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         preservePending = (captured, bindings) => {
           preserveInitial?.(captured, bindings)
           for (const id of trackedIds) {
+            if (released.has(id))
+              continue
             const item = bound.get(id)
             const position = snapshot?.[id]
             const current = bindings.find(binding => binding.id === id)

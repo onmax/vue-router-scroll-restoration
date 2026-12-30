@@ -438,8 +438,8 @@ test('7. a new navigation cancels a pending restore', async ({ page }) => {
   await expectTop(page, 800)
 })
 
-for (const lateMount of [false, true]) {
-  test(`7. Forward keeps the position of a ${lateMount ? 'late-mounted' : 'missing'} named container`, async ({ page }, info) => {
+for (const mode of ['missing', 'late-mounted', 'replaced']) {
+  test(`7. Forward keeps the position of a ${mode} named container`, async ({ page }, info) => {
     test.skip(info.project.name.includes('-zero'), 'The panel is outside the routed page.')
     await open(page, '/long', 'Long')
     const mount = () => page.evaluate(() => {
@@ -456,18 +456,22 @@ for (const lateMount of [false, true]) {
     await scrollTo(page, 1200)
     await navigate(page, 'other', 'Other')
     await expectTop(page, 0)
-    await panel.evaluate(el => el.remove())
+    if (mode !== 'replaced')
+      await panel.evaluate(el => el.remove())
     await goBackTo(page, 'Long')
     await expectTop(page, 1200)
-    if (lateMount) {
-      await mount()
+    if (mode !== 'missing') {
+      if (mode === 'replaced')
+        await panel.evaluate(el => el.replaceWith(el.cloneNode(true)))
+      else
+        await mount()
       await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(500)
       await panel.evaluate(el => el.firstElementChild!.setAttribute('style', 'height:200px'))
       await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(100)
     }
     await goForwardTo(page, 'Other')
     await expectTop(page, 0)
-    if (lateMount)
+    if (mode !== 'missing')
       await panel.evaluate(el => el.remove())
     await mount()
     await goBackTo(page, 'Long')
