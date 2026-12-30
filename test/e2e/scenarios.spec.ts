@@ -101,6 +101,8 @@ async function beginLateRestore(page: Page) {
   await lateContentArrived(page)
   await scrollTo(page, 3500)
   await navigate(page, 'other', 'Other')
+  // Nuxt can show the title a frame before it resets the shared scroller.
+  await expectTop(page, 0)
   await goBackTo(page, 'Late')
 }
 
@@ -393,7 +395,7 @@ test('6. user input while the page is still loading cancels its restore', async 
 })
 
 for (const ending of ['input', 'navigation', 'timeout']) {
-  test(`6. restores anchoring for a container matched twice after ${ending}`, async ({ page }) => {
+  test(`6. restores anchoring for a container matched twice after ${ending}`, async ({ page }, info) => {
     await open(page, '/long', 'Long')
     await page.locator(root).evaluate((el) => {
       el.setAttribute('data-scroll-restoration-id', 'pane')
@@ -402,8 +404,13 @@ for (const ending of ['input', 'navigation', 'timeout']) {
     })
     await scrollTo(page, 1200)
     await navigate(page, 'other', 'Other')
+    const late = ending === 'navigation' && !info.project.name.includes('-zero')
+    if (late)
+      await page.locator(root).evaluate(el => el.removeAttribute('data-scroll-restoration-id'))
     await goBackTo(page, 'Long')
     await expectTop(page, 1200)
+    if (late)
+      await page.locator(root).evaluate(el => el.setAttribute('data-scroll-restoration-id', 'pane'))
     const anchoring = () => page.locator(root).evaluate(el => (el as HTMLElement).style.overflowAnchor)
     await expect.poll(anchoring).toBe('none')
 
@@ -429,6 +436,121 @@ test('7. a new navigation cancels a pending restore', async ({ page }) => {
   await page.waitForTimeout(1700)
   await expect(page.locator(title)).toHaveText('Long')
   await expectTop(page, 800)
+})
+
+for (const mode of ['missing', 'late-mounted', 'replaced']) {
+  test(`7. Forward keeps the position of a ${mode} named container`, async ({ page }, info) => {
+    test.skip(info.project.name.includes('-zero'), 'The panel is outside the routed page.')
+    await open(page, '/long', 'Long')
+    const mount = () => page.evaluate(() => {
+      const panel = document.createElement('div')
+      panel.dataset.scrollRestorationId = 'temporary'
+      panel.style.cssText = 'position:fixed; width:100px; height:100px; overflow:auto; pointer-events:none'
+      panel.innerHTML = '<div style="height:1000px"></div>'
+      document.body.append(panel)
+    })
+    const panel = page.locator('[data-scroll-restoration-id="temporary"]')
+    await mount()
+    await panel.evaluate(el => el.scrollTop = 500)
+    await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(500)
+    await scrollTo(page, 1200)
+    await navigate(page, 'other', 'Other')
+    await expectTop(page, 0)
+    if (mode !== 'replaced')
+      await panel.evaluate(el => el.remove())
+    await goBackTo(page, 'Long')
+    await expectTop(page, 1200)
+    if (mode !== 'missing') {
+      if (mode === 'replaced')
+        await panel.evaluate(el => el.replaceWith(el.cloneNode(true)))
+      else
+        await mount()
+      await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(500)
+      await panel.evaluate(el => el.firstElementChild!.setAttribute('style', 'height:200px'))
+      await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(100)
+    }
+    await goForwardTo(page, 'Other')
+    await expectTop(page, 0)
+    if (mode !== 'missing')
+      await panel.evaluate(el => el.remove())
+    await mount()
+    await goBackTo(page, 'Long')
+    await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(500)
+  })
+}
+
+test('7. capture preserves the target when content shrinks before the next frame', async ({ page }) => {
+  await restoreLong(page)
+  const saved = await page.locator(root).evaluate((el) => {
+    const rows = el.querySelector<HTMLElement>('.rows')!
+    rows.style.display = 'none'
+    const clamped = el.scrollTop
+    window.dispatchEvent(new Event('pagehide'))
+    const entries = JSON.parse(sessionStorage.getItem('vue-router-scroll-restoration')!)
+    rows.style.display = ''
+    return { clamped, positions: Object.values(entries.at(-1)[1]) }
+  })
+  expect(saved.clamped).toBeLessThan(1200)
+  expect(saved.positions).toContainEqual({ left: 0, top: 1200 })
+})
+
+test('7. Forward while late content is settling keeps the target for the next Back', async ({ page }) => {
+  await beginLateRestore(page)
+  await expect(page.getByTestId('late-count')).toHaveText('40')
+  await expect.poll(() => page.locator(root).evaluate(el => el.scrollTop > 0 && el.scrollTop < 3500)).toBe(true)
+  await goForwardTo(page, 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Late')
+  await lateContentArrived(page)
+  await expectTop(page, 3500)
+})
+
+for (const top of [0, 400]) {
+  test(`7. interrupted Back keeps the window target with element offset ${top}`, async ({ page }) => {
+    await open(page, '/long', 'Long')
+    await page.addStyleTag({ content: 'html, body { height: auto; min-height: var(--height, 2100px); } .layout { position: fixed; inset: 0; }' })
+    await scrollTo(page, top)
+    const windowTop = () => page.evaluate(() => Math.round(window.scrollY))
+    await page.evaluate(() => window.scrollTo(0, 900))
+    await expect.poll(windowTop).toBe(900)
+    await navigate(page, 'other', 'Other')
+    await expect.poll(windowTop).toBe(0)
+    await page.evaluate(() => document.documentElement.style.setProperty('--height', '1000px'))
+    await goBackTo(page, 'Long')
+    await expect.poll(windowTop).toBe(300)
+    await goForwardTo(page, 'Other')
+    await expect.poll(windowTop).toBe(0)
+    await page.evaluate(() => document.documentElement.style.removeProperty('--height'))
+    await goBackTo(page, 'Long')
+    await expect.poll(windowTop).toBe(900)
+    await expectTop(page, top)
+  })
+}
+
+test('7. Forward before the page is ready keeps the position for the next Back', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('nuxt-'), 'Nuxt waits for page:loading:end before restoring.')
+  await open(page, '/late', 'Late')
+  await lateContentArrived(page)
+  await scrollTo(page, 3500)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await page.evaluate(() => {
+    const off = window.useNuxtApp!().hook('page:loading:end', () => {
+      off()
+      document.body.dataset.waiting = 'true'
+      return new Promise<void>((resolve) => {
+        window.addEventListener('release-page', () => resolve(), { once: true })
+      })
+    })
+  })
+  await goBackTo(page, 'Late')
+  await page.waitForFunction(() => document.body.dataset.waiting)
+  await goForwardTo(page, 'Other')
+  await page.evaluate(() => window.dispatchEvent(new Event('release-page')))
+  await expectTop(page, 0)
+  await goBackTo(page, 'Late')
+  await lateContentArrived(page)
+  await expectTop(page, 3500)
 })
 
 test('8. query-only filter changes keep position', async ({ page }) => {
