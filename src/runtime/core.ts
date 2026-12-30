@@ -177,7 +177,7 @@ export interface Moves {
 }
 
 /** Its signal aborts at the first input, focus move or scroll, by the reader or by the app. */
-export function followMoves(signal?: AbortSignal): Moves {
+export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
   const moves = new AbortController()
   const stop = () => moves.abort()
   signal?.addEventListener('abort', stop, { signal: moves.signal })
@@ -202,8 +202,16 @@ export function followMoves(signal?: AbortSignal): Moves {
       return
     if (unmoved(element, places.get(element) ?? { left: 0, top: 0 }))
       record(element)
-    else
+    else {
+      // Cancelling the jump must not let late content shift this app scroll.
+      const hold = new AbortController()
+      stopAnchoring([element], hold.signal)
+      const release = () => hold.abort()
+      const timer = setTimeout(release, settle)
+      signal?.addEventListener('abort', release, { signal: hold.signal })
+      hold.signal.addEventListener('abort', () => clearTimeout(timer))
       stop()
+    }
   }
   const compareKnown = () => [...places.keys()].filter(element => element.isConnected).forEach(compare)
   const observer = new MutationObserver(compareKnown)
@@ -239,20 +247,31 @@ function awaitSection(id: string, settle: number, moves: Moves, written: readonl
   if (moves.signal.aborted)
     return
   moves.accept(written)
+  let frame: number | undefined
   const observer = new MutationObserver((records) => {
     const target = document.getElementById(id)
     // An element that was there and gets the id later isn't the section arriving
     if (!target || !records.some(({ addedNodes }) => [...addedNodes].some(node => node.contains(target))))
       return
-    moves.check()
-    if (!moves.signal.aborted)
-      target.scrollIntoView({ block: 'start' })
-    moves.stop()
+    // Scroll events for a same-task round trip arrive before animation callbacks.
+    if (frame !== undefined)
+      cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => {
+      frame = undefined
+      if (document.getElementById(id) !== target)
+        return
+      moves.check()
+      if (!moves.signal.aborted)
+        target.scrollIntoView({ block: 'start' })
+      moves.stop()
+    })
   })
   observer.observe(document.body, { childList: true, subtree: true })
   const timer = setTimeout(moves.stop, settle)
   moves.signal.addEventListener('abort', () => {
     observer.disconnect()
+    if (frame !== undefined)
+      cancelAnimationFrame(frame)
     clearTimeout(timer)
   })
 }
@@ -278,7 +297,7 @@ export function restoreTracked(
     return () => false
   // Record positions before our own reset, including when called without a router.
   const waiting = hash && !target && !snapshot && settle !== false && !signal?.aborted
-    ? moves ?? followMoves(signal)
+    ? moves ?? followMoves(signal, settle)
     : undefined
   const targets = containers
     .filter(({ element }) => !target || !element.contains(target))

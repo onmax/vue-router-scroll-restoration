@@ -183,7 +183,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     const hash = (traverse || reload) && snapshot ? '' : to.hash
     // also while waiting for the page, which in Nuxt can take a while
     abortOnInput(controller)
-    moves = hash && settle !== false && !keepVisible ? followMoves(controller.signal) : undefined
+    moves = hash && settle !== false && !keepVisible ? followMoves(controller.signal, settle) : undefined
     function endWait() {
       if (pendingCapture?.finish === endWait) {
         window.removeEventListener('scroll', moved, true)
@@ -253,15 +253,23 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       endWait()
       const stay = visit = new AbortController()
       const found = findContainers(containers)
+      // A shared snapshot with no present anchor needs normal late-container binding.
+      const anchor = hash && snapshot && !document.getElementById(hash.slice(1)) ? '' : hash
+      if (hash && !anchor) {
+        moves?.check()
+        if (moves?.signal.aborted)
+          return
+        moves?.stop()
+      }
       const restore = (targets: typeof found) => {
-        restoreTracked(targets, snapshot, hash, { signal, settle, until: stay.signal, moves }, (pending) => {
+        restoreTracked(targets, snapshot, anchor, { signal, settle, until: stay.signal, moves: anchor ? moves : undefined }, (pending) => {
           preservePending = pending
         })
       }
       if (named) {
         // A loading view can replace even a selector that matched at ready().
         const tracked = Object.keys(snapshot ?? {}).filter(id => id !== WINDOW && (snapshot?.[id]?.top || snapshot?.[id]?.left))
-        if (settle === false || !tracked.length || hash) {
+        if (settle === false || !tracked.length || anchor) {
           restore(found)
           return
         }
@@ -281,7 +289,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       const scoped = found.filter(({ id, element }) => id === WINDOW || (
         belongsToPage(element, page, roots) && (marked.has(id) || (element !== page && element.contains(page ?? null)) || leaving.includes(element))
       ))
-      if (!ids.length || settle === false || hash) {
+      if (!ids.length || settle === false || anchor) {
         restore([...scoped, ...saved, ...resets])
         return
       }

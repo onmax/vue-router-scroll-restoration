@@ -998,6 +998,30 @@ for (const [name, move] of Object.entries({
   }
 }
 
+test('9. a scroll undone in the task that adds the section cancels the jump', async ({ page }) => {
+  await open(page, '/hash#added', 'Hash')
+  await page.addStyleTag({ content: 'nav { height: 100px; overflow: auto }' })
+  await page.waitForTimeout(400)
+  await page.evaluate(() => {
+    const nav = document.querySelector('nav')!
+    nav.scrollTop = 40
+    nav.scrollTop = 0
+    document.querySelector('[data-testid="section-encoded"]')!.insertAdjacentHTML('beforeend', '<div style="margin-top:400px" id="added">Added</div>')
+  })
+  await expectTop(page, 0)
+})
+
+test('9. a shared position survives replacement of the container with a missing hash', async ({ page }, info) => {
+  test.skip(info.project.name.includes('-zero'), 'Replace the named layout container.')
+  await open(page, '/items', 'Items')
+  await scrollTo(page, 900)
+  await navigate(page, 'other', 'Other')
+  await push(page, '/items#missing')
+  await expectTop(page, 900)
+  await page.locator(root).evaluate(el => el.replaceWith(el.cloneNode(true)))
+  await expectTop(page, 900)
+})
+
 test('9. a shared position at zero wins over a late section', async ({ page }) => {
   await open(page, '/items', 'Items')
   await navigate(page, 'other', 'Other')
