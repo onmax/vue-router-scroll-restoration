@@ -976,6 +976,8 @@ for (const [name, move] of Object.entries({
     test(`9. a ${name} that ${early ? 'comes before the page is ready' : 'comes after the page opens'} ends the wait for a section`, async ({ page }) => {
       await open(page, '/long', 'Long')
       await page.addStyleTag({ content: 'nav { height: 100px; overflow: auto }' })
+      if (early && name === 'focus')
+        await scrollTo(page, 300)
       if (early) {
         // Runs once the route has changed and before the page renders
         await page.evaluate((source) => {

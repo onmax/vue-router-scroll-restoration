@@ -257,7 +257,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       const anchor = hash && snapshot && !document.getElementById(hash.slice(1)) ? '' : hash
       if (hash && !anchor) {
         moves?.check()
-        if (moves?.signal.aborted)
+        if (moves?.moved)
           return
         moves?.stop()
       }

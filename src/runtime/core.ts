@@ -168,6 +168,8 @@ function stopAnchoring(elements: Iterable<Element>, signal: AbortSignal) {
 }
 
 export interface Moves {
+  /** Only a scroll supersedes the initial position as well as the late jump. */
+  readonly moved: boolean
   signal: AbortSignal
   stop: () => void
   /** Stops when an element isn't where it was, before its scroll event tells. */
@@ -179,6 +181,7 @@ export interface Moves {
 /** Its signal aborts at the first input, focus move or scroll, by the reader or by the app. */
 export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
   const moves = new AbortController()
+  let moved = false
   const stop = () => moves.abort()
   signal?.addEventListener('abort', stop, { signal: moves.signal })
   abortOnInput(moves)
@@ -203,6 +206,7 @@ export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
     if (unmoved(element, places.get(element) ?? { left: 0, top: 0 }))
       record(element)
     else {
+      moved = true
       // Cancelling the jump must not let late content shift this app scroll.
       const hold = new AbortController()
       stopAnchoring([element], hold.signal)
@@ -227,11 +231,14 @@ export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
     if (element instanceof Element) {
       compare(element)
       // A round trip within one frame reports only the final position.
-      if (!expected.delete(element))
+      if (!expected.delete(element)) {
+        moved = true
         stop()
+      }
     }
   }, { capture: true, passive: true, signal: moves.signal })
   return {
+    get moved() { return moved },
     signal: moves.signal,
     stop,
     check() {
@@ -293,7 +300,7 @@ export function restoreTracked(
 ): () => boolean {
   const target = hash ? document.getElementById(hash.slice(1)) : null
   moves?.check()
-  if (moves?.signal.aborted && !target)
+  if (moves?.moved && !target)
     return () => false
   // Record positions before our own reset, including when called without a router.
   const waiting = hash && !target && !snapshot && settle !== false && !signal?.aborted
