@@ -105,12 +105,12 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
 
   let waiting = false
   let initialPage = true
-  let pendingNamed: { moved: Set<string>, snapshot: ScrollSnapshot | undefined, finish: () => void } | undefined
+  let pendingCapture: { moved: Set<string>, snapshot: ScrollSnapshot | undefined, finish: () => void } | undefined
   let previous: Element[] = []
   let preservePending: PreservePending | undefined
   let stopWatching: (() => void) | undefined
   const capture = () => {
-    if (currentKey === undefined || (pendingNamed && !pendingNamed.moved.size))
+    if (currentKey === undefined)
       return
     let found = findContainers(containers)
     if (!named) {
@@ -127,10 +127,12 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       found.push(...automatic)
       previous = found.map(container => container.element)
     }
+    if (pendingCapture && !pendingCapture.moved.size)
+      return
     const captured = captureScroll(found)
-    if (pendingNamed) {
-      for (const [id, position] of Object.entries(pendingNamed.snapshot ?? {})) {
-        if (!pendingNamed.moved.has(id))
+    if (pendingCapture) {
+      for (const [id, position] of Object.entries(pendingCapture.snapshot ?? {})) {
+        if (!pendingCapture.moved.has(id))
           captured[id] = position
       }
     }
@@ -155,21 +157,17 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     if (!shared && !traverse && !reload)
       store.delete(currentKey)
 
-    if (unchanged && traverse && waiting && restoring && !restoring.signal.aborted) {
-      // Restart readiness for the selected entry so settling also uses its snapshot.
-      restoring.abort()
-    }
-    else if (unchanged) {
-      if (restoring?.signal.aborted)
-        preservePending = undefined
-      if (pendingNamed) {
-        pendingNamed.snapshot = store.get(currentKey)
-        pendingNamed.moved.clear()
-      }
-      return
+    const keepVisible = unchanged && (!waiting || restoring?.signal.aborted)
+    if (unchanged) {
+      if (!traverse && !keepVisible)
+        return
+      restoring?.abort()
+      stopWatching?.()
+      preservePending = undefined
+      waiting = false
     }
     initialPage = first
-    pendingNamed?.finish()
+    pendingCapture?.finish()
     const scrollToTop = to.meta.scrollToTop
     // SAFETY: Both currentRoute and successful afterEach navigations have resolved lazy route components.
     if ((typeof scrollToTop === 'function' ? scrollToTop(to as RouteLocationNormalizedLoaded, from) : scrollToTop) === false)
@@ -182,45 +180,51 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       return
 
     const controller = restoring = new AbortController()
-    if (snapshot) {
-      // A second traversal can arrive before ready() or Suspense resolves.
-      const pending = preservePending = (captured: ScrollSnapshot) => Object.assign(captured, snapshot)
-      controller.signal.addEventListener('abort', () => {
-        if (preservePending === pending)
-          preservePending = undefined
-      }, { once: true })
-    }
     const hash = (traverse || reload) && snapshot ? '' : to.hash
     // also while waiting for the page, which in Nuxt can take a while
     abortOnInput(controller)
     function endWait() {
-      if (pendingNamed?.finish === endWait) {
+      if (pendingCapture?.finish === endWait) {
         window.removeEventListener('scroll', moved, true)
-        pendingNamed = undefined
+        pendingCapture = undefined
       }
     }
     function moved(event: Event) {
-      if (!controller.signal.aborted || !pendingNamed)
+      if (!controller.signal.aborted || !pendingCapture)
         return
       // A shared layout can still be scrolling around the outgoing Suspense view.
-      if (router.currentRoute.value.matched.some(record => record.components?.default) && !scope().page)
+      const { page, roots } = scope()
+      if (router.currentRoute.value.matched.some(record => record.components?.default) && !page)
         return
       const target = event.target === document ? document.scrollingElement : event.target
-      for (const { id, element } of findContainers(containers)) {
+      const tracked = findContainers(containers)
+      if (!named) {
+        const paths = Object.keys(pendingCapture.snapshot ?? {}).filter(id => id.startsWith(':root>'))
+        tracked.push(...findPageContainers(page, roots), ...resolvePagePaths(paths, page, roots))
+      }
+      for (const { id, element } of tracked) {
         if (element === target)
-          pendingNamed.moved.add(id)
+          pendingCapture.moved.add(id)
       }
     }
-    if (named) {
+    if (named || snapshot) {
       // After input cancels restoration, only a tracked scroll makes the position the reader's own.
-      pendingNamed = { moved: new Set(), snapshot, finish: endWait }
+      pendingCapture = { moved: new Set(), snapshot, finish: endWait }
       window.addEventListener('scroll', moved, { capture: true, passive: true })
+    }
+    // A query traversal after readiness keeps the view still, but the
+    // selected entry owns its saved offsets until the reader scrolls.
+    if (keepVisible) {
+      controller.abort()
+      if (!snapshot)
+        endWait()
+      return
     }
     waiting = true
     ready(to, from).then(async () => {
       const { signal } = controller
       // A cancelled restore never applied its snapshot, even after readiness.
-      if (!signal.aborted || !pendingNamed?.snapshot)
+      if (signal.aborted && !pendingCapture?.snapshot)
         endWait()
       if (signal.aborted)
         return
@@ -246,6 +250,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         if (signal.aborted)
           return
       }
+      endWait()
       waiting = false
       preservePending = undefined
       const found = findContainers(containers)

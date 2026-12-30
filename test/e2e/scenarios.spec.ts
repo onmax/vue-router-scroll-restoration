@@ -413,6 +413,19 @@ test('6. user input cancels a pending restore', async ({ page }) => {
   }
 })
 
+test('6. cancelling readiness without scrolling keeps the saved position', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-'), 'Uses the delayed ready hook.')
+  await open(page, '/long?slow-ready', 'Long')
+  await scrollTo(page, 800)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Long')
+  await page.keyboard.press('Shift')
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Long')
+  await expectTop(page, 800)
+})
+
 test('6. input during settling preserves an untouched clamped container', async ({ page }, info) => {
   test.skip(info.project.name.includes('-zero'), 'Named containers protect unresolved positions.')
   await beginLateRestore(page)
@@ -707,6 +720,22 @@ test('8. Back twice before readiness restores the selected query entry', async (
   await navigate(page, 'other', 'Other')
   await expectTop(page, 0)
   await goBackTo(page, 'Filters: b')
+  await goBackTo(page, 'Filters: a')
+  await expectTop(page, 800)
+})
+
+test('8. query traversal during settling keeps the selected snapshot', async ({ page }) => {
+  await open(page, '/filters?status=a', 'Filters: a')
+  await scrollTo(page, 800)
+  await page.getByTestId('filter-b').dispatchEvent('click')
+  await expect(page.locator(title)).toHaveText('Filters: b')
+  await scrollTo(page, 1200)
+  await navigate(page, 'other', 'Other')
+  await goBackTo(page, 'Filters: b')
+  await expectTop(page, 1200)
+  await goBackTo(page, 'Filters: a')
+  await expectTop(page, 1200)
+  await navigate(page, 'other', 'Other')
   await goBackTo(page, 'Filters: a')
   await expectTop(page, 800)
 })
