@@ -286,6 +286,20 @@ for (const [name, path, text, link] of [
   })
 }
 
+test('5. Forward to an interrupted async page starts at the top', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-zero'), 'Exercise RouterView with automatic containers.')
+  await open(page, '/long', 'Long')
+  await scrollTo(page, 800)
+  await page.getByTestId('nav-async').evaluate((el: HTMLElement) => el.click())
+  await page.waitForURL('**/async')
+  await expect(page.locator(title)).toHaveText('Long')
+  await goBackTo(page, 'Long')
+  await page.waitForURL('**/long')
+  await expectTop(page, 800)
+  await goForwardTo(page, 'Async')
+  await expectTop(page, 0)
+})
+
 test('5. leaving an async page while it hydrates keeps its position', async ({ page }, info) => {
   test.skip(info.project.name.startsWith('vue-'), 'The Vite playground renders nothing before it mounts.')
   // The page awaits 400 ms in setup: stretched, it is still hydrating when the link is clicked

@@ -112,6 +112,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     let found = findContainers(containers)
     if (!named) {
       const { component, page, roots } = scope()
+      // Suspense still displays the outgoing page, which has its own snapshot.
+      if (!page && left?.page.isConnected)
+        return
       if (page) {
         left = { page, component }
         found = found.filter(({ id, element }) => id === WINDOW || belongsToPage(element, page, roots))
