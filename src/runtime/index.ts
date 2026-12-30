@@ -135,7 +135,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       return
 
     const controller = restoring = new AbortController()
-    if (!named && snapshot) {
+    if (snapshot) {
       // A second traversal can arrive before ready() or Suspense resolves.
       const pending = preservePending = (captured: ScrollSnapshot) => Object.assign(captured, snapshot)
       controller.signal.addEventListener('abort', () => {

@@ -374,6 +374,32 @@ test('7. a new navigation cancels a pending restore', async ({ page }) => {
   await expectTop(page, 800)
 })
 
+test('7. Forward before the page is ready keeps the position for the next Back', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('nuxt-'), 'Nuxt waits for page:loading:end before restoring.')
+  await open(page, '/late', 'Late')
+  await lateContentArrived(page)
+  await scrollTo(page, 3500)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await page.evaluate(() => {
+    const off = window.useNuxtApp!().hook('page:loading:end', () => {
+      off()
+      document.body.dataset.waiting = 'true'
+      return new Promise<void>((resolve) => {
+        window.addEventListener('release-page', () => resolve(), { once: true })
+      })
+    })
+  })
+  await goBackTo(page, 'Late')
+  await page.waitForFunction(() => document.body.dataset.waiting)
+  await goForwardTo(page, 'Other')
+  await page.evaluate(() => window.dispatchEvent(new Event('release-page')))
+  await expectTop(page, 0)
+  await goBackTo(page, 'Late')
+  await lateContentArrived(page)
+  await expectTop(page, 3500)
+})
+
 test('8. query-only filter changes keep position', async ({ page }) => {
   await open(page, '/filters?status=a', 'Filters: a')
   await page.getByTestId('filter-b').scrollIntoViewIfNeeded()
