@@ -301,8 +301,8 @@ for (const [name, path, text, link] of [
 }
 
 test('5. Forward to an interrupted async page starts at the top', async ({ page }, info) => {
-  test.skip(!info.project.name.startsWith('vue-zero'), 'Exercise RouterView with automatic containers.')
-  await open(page, '/long', 'Long')
+  test.skip(!info.project.name.startsWith('vue-'), 'Exercise RouterView with automatic containers and a custom ready hook.')
+  await open(page, '/long?wait-for-async', 'Long')
   await scrollTo(page, 800)
   // The next push reuses the history position of Other.
   await navigate(page, 'other', 'Other')
@@ -313,7 +313,7 @@ test('5. Forward to an interrupted async page starts at the top', async ({ page 
   await page.waitForURL('**/async')
   await expect(page.locator(title)).toHaveText('Long')
   await goBackTo(page, 'Long')
-  await page.waitForURL('**/long')
+  await page.waitForURL('**/long?wait-for-async')
   await expectTop(page, 800)
   await goForwardTo(page, 'Async')
   await expectTop(page, 0)

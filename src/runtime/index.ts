@@ -103,11 +103,12 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     return page?.isConnected ? { component, page, roots: elementsOf(mounted) } : { component, page: undefined, roots: [] }
   }
 
+  let waiting: AbortController | undefined
   let previous: Element[] = []
   let preservePending: ((captured: ScrollSnapshot) => void) | undefined
   let stopWatching: (() => void) | undefined
   const capture = () => {
-    if (currentKey === undefined)
+    if (currentKey === undefined || waiting)
       return
     let found = findContainers(containers)
     if (!named) {
@@ -144,6 +145,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
 
     if (samePlace(to, from))
       return
+    waiting = undefined
     const scrollToTop = to.meta.scrollToTop
     // SAFETY: Both currentRoute and successful afterEach navigations have resolved lazy route components.
     if ((typeof scrollToTop === 'function' ? scrollToTop(to as RouteLocationNormalizedLoaded, from) : scrollToTop) === false)
@@ -167,7 +169,11 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     const hash = (traverse || reload) && snapshot ? '' : to.hash
     // also while waiting for the page, which in Nuxt can take a while
     abortOnInput(controller)
+    if (named)
+      waiting = controller
     ready(to, from).then(async () => {
+      if (waiting === controller)
+        waiting = undefined
       const { signal } = controller
       if (signal.aborted)
         return
