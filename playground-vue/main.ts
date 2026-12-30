@@ -37,7 +37,7 @@ router.beforeEach(to => !to.meta.blocked)
 if (import.meta.env.MODE !== 'without-restoration')
   // `--mode zero-config` names no container, for the tests of the default
   setupScrollRestoration(router, import.meta.env.MODE === 'zero-config'
-    ? {}
+    ? { ready: slowReady ? () => new Promise(resolve => setTimeout(resolve, 1000)) : undefined }
     : {
         containers: ['window', '[data-scroll-root]'],
         async ready(to) {

@@ -413,6 +413,17 @@ test('6. user input cancels a pending restore', async ({ page }) => {
   }
 })
 
+test('6. input during settling preserves an untouched clamped container', async ({ page }, info) => {
+  test.skip(info.project.name.includes('-zero'), 'Named containers protect unresolved positions.')
+  await beginLateRestore(page)
+  await expect(page.getByTestId('late-count')).toHaveText('40')
+  await page.keyboard.press('Shift')
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Late')
+  await lateContentArrived(page)
+  await expectTop(page, 3500)
+})
+
 test('6. scrolling an unrelated sidebar preserves a pending named restore', async ({ page }, info) => {
   test.skip(!/^vue-(?:chromium|webkit)$/.test(info.project.name), 'Uses the delayed ready hook for named containers.')
   await open(page, '/long?slow-ready', 'Long')
@@ -687,7 +698,7 @@ test('8. query-only filter changes keep position', async ({ page }) => {
 })
 
 test('8. Back twice before readiness restores the selected query entry', async ({ page }, info) => {
-  test.skip(!/^vue-(?:chromium|webkit)$/.test(info.project.name), 'Uses the delayed ready hook for named containers.')
+  test.skip(!info.project.name.startsWith('vue-'), 'Uses the delayed ready hook.')
   await open(page, '/filters?status=a&slow-ready', 'Filters: a')
   await scrollTo(page, 800)
   await page.getByTestId('filter-b').dispatchEvent('click')

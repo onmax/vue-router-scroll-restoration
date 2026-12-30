@@ -103,6 +103,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     return page?.isConnected ? { component, page, roots: elementsOf(mounted) } : { component, page: undefined, roots: [] }
   }
 
+  let waiting = false
   let initialPage = true
   let pendingNamed: { moved: Set<string>, snapshot: ScrollSnapshot | undefined, finish: () => void } | undefined
   let previous: Element[] = []
@@ -154,11 +155,13 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     if (!shared && !traverse && !reload)
       store.delete(currentKey)
 
-    if (unchanged && traverse && pendingNamed && restoring && !restoring.signal.aborted) {
+    if (unchanged && traverse && waiting && restoring && !restoring.signal.aborted) {
       // Restart readiness for the selected entry so settling also uses its snapshot.
       restoring.abort()
     }
     else if (unchanged) {
+      if (restoring?.signal.aborted)
+        preservePending = undefined
       if (pendingNamed) {
         pendingNamed.snapshot = store.get(currentKey)
         pendingNamed.moved.clear()
@@ -213,6 +216,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       pendingNamed = { moved: new Set(), snapshot, finish: endWait }
       window.addEventListener('scroll', moved, { capture: true, passive: true })
     }
+    waiting = true
     ready(to, from).then(async () => {
       const { signal } = controller
       // A cancelled restore never applied its snapshot, even after readiness.
@@ -242,11 +246,13 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         if (signal.aborted)
           return
       }
+      waiting = false
       preservePending = undefined
       const found = findContainers(containers)
       const restore = (targets: typeof found) => {
         restoreTracked(targets, snapshot, hash, { signal, settle }, (pending) => {
-          preservePending = pending
+          if (!named || !signal.aborted)
+            preservePending = pending
         })
       }
       if (named) {
@@ -298,7 +304,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       ) {
         let preserveInitial: PreservePending | undefined
         restoreTracked(present, snapshot, '', { signal, settle }, (pending) => {
-          preserveInitial = pending
+          if (!named || !signal.aborted)
+            preserveInitial = pending
         })
         // A late sibling can take a placeholder's path while the original
         // element stays connected. Stop the old restore before rebinding it.
@@ -365,7 +372,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         function stop() {
           cancelWrites()
           stopWatching = undefined
-          preservePending = undefined
+          // Input stops writes. Keep unresolved named positions until capture.
+          if (!named || !signal.aborted)
+            preservePending = undefined
           clearTimeout(timer)
           observer.disconnect()
           signal.removeEventListener('abort', named ? stop : cancelWrites)
