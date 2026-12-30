@@ -170,6 +170,7 @@ function stopAnchoring(elements: Iterable<Element>, signal: AbortSignal) {
 export interface Moves {
   /** Only a scroll supersedes the initial position as well as the late jump. */
   readonly moved: boolean
+  readonly cancelled: boolean
   cancelJump: () => void
   signal: AbortSignal
   stop: () => void
@@ -184,12 +185,9 @@ export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
   const moves = new AbortController()
   let moved = false
   const stop = () => moves.abort()
-  let accepted = false
   let cancelled = false
   const cancelJump = () => {
     cancelled = true
-    if (accepted)
-      stop()
   }
   signal?.addEventListener('abort', stop, { signal: moves.signal })
   abortOnInput(moves)
@@ -249,6 +247,7 @@ export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
   }, { capture: true, passive: true, signal: moves.signal })
   return {
     cancelJump,
+    get cancelled() { return cancelled },
     get moved() { return moved },
     signal: moves.signal,
     stop,
@@ -259,32 +258,27 @@ export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
     accept(containers) {
       if (moves.signal.aborted)
         return
-      accepted = true
-      if (cancelled)
-        stop()
-      else
-        containers.forEach(({ element }) => record(element))
+      containers.forEach(({ element }) => record(element))
     },
   }
 }
 
 /** Scrolls to a section once it is added to the page, unless something moved before. */
-function awaitSection(id: string, settle: number, moves: Moves, written: readonly ScrollContainer[]) {
-  moves.accept(written)
+export function awaitSection(id: string, settle: number, moves: Moves) {
   if (moves.signal.aborted)
     return
   let frame: number | undefined
   const observer = new MutationObserver((records) => {
     const target = document.getElementById(id)
     // An element that was there and gets the id later isn't the section arriving
-    if (!target || !records.some(({ addedNodes }) => [...addedNodes].some(node => node.contains(target))))
+    if (moves.cancelled || !target || !records.some(({ addedNodes }) => [...addedNodes].some(node => node.contains(target))))
       return
     // Scroll events for a same-task round trip arrive before animation callbacks.
     if (frame !== undefined)
       cancelAnimationFrame(frame)
     frame = requestAnimationFrame(() => {
       frame = undefined
-      if (document.getElementById(id) !== target)
+      if (moves.cancelled || document.getElementById(id) !== target)
         return
       moves.check()
       if (!moves.signal.aborted)
@@ -314,10 +308,10 @@ export function restoreTracked(
   containers: readonly ScrollContainer[],
   snapshot: ScrollSnapshot | undefined,
   hash: string,
-  { signal, settle = 3000, until, moves }: RestoreScrollOptions & { until?: AbortSignal, moves?: Moves },
+  { signal, settle = 3000, until, moves, observing }: RestoreScrollOptions & { until?: AbortSignal, moves?: Moves, observing?: boolean },
   onPending?: (preserve: PreservePending | undefined) => void,
 ): () => boolean {
-  const target = hash ? document.getElementById(hash.slice(1)) : null
+  const target = hash && !observing ? document.getElementById(hash.slice(1)) : null
   moves?.check()
   if (moves?.moved && !target)
     return () => false
@@ -362,8 +356,11 @@ export function restoreTracked(
   const owns = (item: typeof targets[number]) =>
     !item.released && (reached(item.element, item.applied) || (active ? layoutClamp(item) : until && !until.aborted && unmoved(item.element, item.applied)))
   // A saved position wins over a section that isn't there yet
-  if (waiting && settle !== false)
-    awaitSection(hash.slice(1), settle, waiting, containers)
+  if (waiting && settle !== false) {
+    waiting.accept(containers)
+    if (!observing)
+      awaitSection(hash.slice(1), settle, waiting)
+  }
   else
     moves?.stop()
   if (settle === false || signal?.aborted || !settling.length)

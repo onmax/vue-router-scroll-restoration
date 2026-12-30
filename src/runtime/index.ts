@@ -3,7 +3,7 @@ import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } f
 import type { ComponentInternalInstance, ComponentPublicInstance, VNode } from 'vue'
 import { isVNode, nextTick } from 'vue'
 import { START_LOCATION } from 'vue-router'
-import { abortOnInput, belongsToPage, captureScroll, CONTAINER_ATTRIBUTE, createScrollStore, findContainers, findPageContainers, followMoves, jump, resolvePagePaths, restoreTracked, WINDOW } from './core'
+import { abortOnInput, awaitSection, belongsToPage, captureScroll, CONTAINER_ATTRIBUTE, createScrollStore, findContainers, findPageContainers, followMoves, jump, resolvePagePaths, restoreTracked, WINDOW } from './core'
 
 export type { ScrollPosition, ScrollSnapshot } from './core'
 
@@ -251,7 +251,12 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
           return
       }
       // A scroll undone in the same task is only observable at the next scroll event.
-      if (hash && moves && !document.getElementById(hash.slice(1))) {
+      const missing = !!hash && !document.getElementById(hash.slice(1))
+      const observing = missing && !snapshot && settle !== false
+      if (missing && moves && settle !== false) {
+        // Observe insertions now, before deferring the reset to the next frame.
+        if (observing)
+          awaitSection(hash.slice(1), settle ?? 3000, moves)
         await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
         if (cancelled())
           return
@@ -260,7 +265,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       const stay = visit = new AbortController()
       const found = findContainers(containers)
       // A shared snapshot with no present anchor needs normal late-container binding.
-      const anchor = hash && snapshot && !document.getElementById(hash.slice(1)) ? '' : hash
+      const anchor = missing && snapshot ? '' : hash
       if (hash && !anchor) {
         moves?.check()
         if (moves?.moved)
@@ -268,7 +273,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         moves?.stop()
       }
       const restore = (targets: typeof found) => {
-        restoreTracked(targets, snapshot, anchor, { signal, settle, until: stay.signal, moves: anchor ? moves : undefined }, (pending) => {
+        restoreTracked(targets, snapshot, anchor, { signal, settle, until: stay.signal, observing, moves: anchor ? moves : undefined }, (pending) => {
           preservePending = pending
         })
       }
