@@ -103,6 +103,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     return page?.isConnected ? { component, page, roots: elementsOf(mounted) } : { component, page: undefined, roots: [] }
   }
 
+  let initialPage = true
   let waiting: AbortController | undefined
   let previous: Element[] = []
   let preservePending: ((captured: ScrollSnapshot) => void) | undefined
@@ -113,8 +114,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     let found = findContainers(containers)
     if (!named) {
       const { component, page, roots } = scope()
-      // Suspense still displays the outgoing page, which has its own snapshot.
-      if (!page && left?.page.isConnected)
+      // Only initial hydration can use the document before the view mounts.
+      if (!page && !initialPage && router.currentRoute.value.matched.length)
         return
       if (page) {
         left = { page, component }
@@ -138,13 +139,18 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     const reload = first && ['reload', 'back_forward'].includes((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type ?? '')
     const scrollKey = to.matched.at(-1)?.meta.scrollKey
     const shared = typeof scrollKey === 'function' ? scrollKey(to) : scrollKey
+    const previousKey = currentKey
     currentKey = shared ? `key:${shared}` : `entry:${entry()}`
+    const unchanged = samePlace(to, from)
+    if (unchanged && currentKey === previousKey)
+      return
     // An interrupted push may never capture a replacement for a pruned entry.
     if (!shared && !traverse && !reload)
       store.delete(currentKey)
 
-    if (samePlace(to, from))
+    if (unchanged)
       return
+    initialPage = first
     waiting = undefined
     const scrollToTop = to.meta.scrollToTop
     // SAFETY: Both currentRoute and successful afterEach navigations have resolved lazy route components.
