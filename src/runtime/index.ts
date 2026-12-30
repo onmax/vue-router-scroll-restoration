@@ -104,12 +104,12 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   }
 
   let initialPage = true
-  let waiting: AbortController | undefined
+  let finishWait: (() => void) | undefined
   let previous: Element[] = []
   let preservePending: ((captured: ScrollSnapshot) => void) | undefined
   let stopWatching: (() => void) | undefined
   const capture = () => {
-    if (currentKey === undefined || waiting)
+    if (currentKey === undefined || finishWait)
       return
     let found = findContainers(containers)
     if (!named) {
@@ -151,7 +151,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     if (unchanged)
       return
     initialPage = first
-    waiting = undefined
+    finishWait?.()
     const scrollToTop = to.meta.scrollToTop
     // SAFETY: Both currentRoute and successful afterEach navigations have resolved lazy route components.
     if ((typeof scrollToTop === 'function' ? scrollToTop(to as RouteLocationNormalizedLoaded, from) : scrollToTop) === false)
@@ -175,18 +175,26 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     const hash = (traverse || reload) && snapshot ? '' : to.hash
     // also while waiting for the page, which in Nuxt can take a while
     abortOnInput(controller)
-    if (named) {
-      waiting = controller
-      // Input calls the restore off, and a scroll after it makes the position the reader's own.
-      const moved = () => {
-        if (waiting === controller)
-          waiting = undefined
+    function endWait() {
+      if (finishWait === endWait) {
+        window.removeEventListener('scroll', moved, true)
+        finishWait = undefined
       }
-      controller.signal.addEventListener('abort', () => window.addEventListener('scroll', moved, { capture: true, once: true, passive: true }), { once: true })
+    }
+    function moved(event: Event) {
+      if (!controller.signal.aborted)
+        return
+      const target = event.target === document ? document.scrollingElement : event.target
+      if (findContainers(containers).some(({ element }) => element === target))
+        endWait()
+    }
+    if (named) {
+      // After input cancels restoration, only a tracked scroll makes the position the reader's own.
+      finishWait = endWait
+      window.addEventListener('scroll', moved, { capture: true, passive: true })
     }
     ready(to, from).then(async () => {
-      if (waiting === controller)
-        waiting = undefined
+      endWait()
       const { signal } = controller
       if (signal.aborted)
         return

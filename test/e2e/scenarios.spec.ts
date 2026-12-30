@@ -405,6 +405,26 @@ test('6. user input cancels a pending restore', async ({ page }) => {
   }
 })
 
+test('6. scrolling an unrelated sidebar preserves a pending named restore', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-') || info.project.name.includes('-zero'), 'Uses the delayed ready hook for named containers.')
+  await open(page, '/long?slow-ready', 'Long')
+  await scrollTo(page, 800)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Long')
+  await page.keyboard.press('Shift')
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    const sidebar = document.body.appendChild(document.createElement('aside'))
+    sidebar.style.cssText = 'position:fixed;width:20px;height:20px;overflow:auto'
+    sidebar.appendChild(document.createElement('div')).style.height = '100px'
+    sidebar.addEventListener('scroll', () => resolve(), { once: true })
+    sidebar.scrollTop = 40
+  }))
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Long')
+  await expectTop(page, 800)
+})
+
 test('6. a scroll before the page is ready is kept when you leave', async ({ page }) => {
   await open(page, '/long?slow-ready', 'Long')
   await scrollTo(page, 3000)
