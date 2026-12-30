@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { captureScroll, CONTAINER_ATTRIBUTE, createScrollStore, findContainers, restoreScroll, WINDOW } from '../src/runtime/core.ts'
+import { captureScroll, CONTAINER_ATTRIBUTE, createScrollStore, findContainers, followMoves, jump, restoreScroll, WINDOW } from '../src/runtime/core.ts'
 
 test('restoreScroll keeps settling when a horizontal container grows in scrollWidth while scrollHeight stays constant', () => {
   const frames = new Map()
@@ -358,5 +358,83 @@ test('restoreScroll applies saved positions once, sends the rest to the top and 
 
     restoreScroll(containers, undefined, '')
     assert.deepEqual([holder.scrollTop, saved.scrollLeft, saved.scrollTop], [0, 0, 0])
+  })
+})
+
+test('a queued reset from the previous page does not cancel a shared position', () => {
+  class Scroller extends EventTarget {
+    style = { overflowAnchor: '' }
+    scrollTop = 900
+    scrollLeft = 0
+
+    scrollTo({ top }) {
+      this.scrollTop = top
+    }
+  }
+  const root = new Scroller()
+  const fakes = {
+    Element: Scroller,
+    HTMLElement: Scroller,
+    window: root,
+    document: { querySelectorAll: () => [root] },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: () => 1,
+  }
+  withGlobals(fakes, () => {
+    jump(root, { top: 0, left: 0 })
+    const visit = new AbortController()
+    const moves = followMoves(visit.signal)
+    moves.accept([{ id: 'list', element: root }])
+    root.dispatchEvent(new Event('focusout'))
+    assert.equal(moves.cancelled, true)
+    assert.equal(moves.signal.aborted, false)
+    root.dispatchEvent(new Event('scroll'))
+    assert.equal(moves.moved, false)
+    // An additional round trip to zero still cancels the jump.
+    root.dispatchEvent(new Event('scroll'))
+    assert.equal(moves.moved, true)
+
+    visit.abort()
+    const section = { parentElement: root, scrollIntoView: () => root.scrollTop = 500 }
+    globalThis.document.getElementById = () => section
+    restoreScroll([], undefined, '#section')
+    const next = followMoves()
+    root.dispatchEvent(new Event('scroll'))
+    assert.equal(next.moved, false)
+    next.stop()
+  })
+})
+
+test('a same-frame nav scroll keeps the page anchored at its offset until navigation', () => {
+  class Scroller extends EventTarget {
+    style = { overflowAnchor: 'auto' }
+    scrollTop = 0
+    scrollLeft = 0
+  }
+  const nav = new Scroller()
+  const page = new Scroller()
+  page.scrollTop = 300
+  withGlobals({
+    Element: Scroller,
+    HTMLElement: Scroller,
+    window: nav,
+    document: { querySelectorAll: () => [nav, page] },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+  }, () => {
+    const visit = new AbortController()
+    const moves = followMoves(visit.signal)
+    nav.scrollTop = 40
+    nav.scrollTop = 0
+    nav.dispatchEvent(new Event('scroll'))
+    assert.equal(moves.moved, true)
+    assert.equal(page.style.overflowAnchor, 'none')
+    visit.abort()
+    assert.equal(page.style.overflowAnchor, 'auto')
   })
 })

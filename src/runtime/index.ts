@@ -1,9 +1,9 @@
-import type { PreservePending, ScrollSnapshot } from './core'
+import type { Moves, PreservePending, ScrollSnapshot } from './core'
 import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import type { ComponentInternalInstance, ComponentPublicInstance, VNode } from 'vue'
 import { isVNode, nextTick } from 'vue'
 import { START_LOCATION } from 'vue-router'
-import { abortOnInput, belongsToPage, captureScroll, CONTAINER_ATTRIBUTE, createScrollStore, findContainers, findPageContainers, jump, resolvePagePaths, restoreTracked, WINDOW } from './core'
+import { abortOnInput, awaitSection, belongsToPage, captureScroll, CONTAINER_ATTRIBUTE, createScrollStore, findContainers, findPageContainers, followMoves, jump, resolvePagePaths, restoreTracked, WINDOW } from './core'
 
 export type { ScrollPosition, ScrollSnapshot } from './core'
 
@@ -109,6 +109,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   let preservePending: PreservePending | undefined
   // Aborts when the reader leaves the page or its time to settle has passed; input doesn't abort it
   let visit: AbortController | undefined
+  // Follows the page from its navigation on, for a `#section` that isn't there yet
+  let moves: Moves | undefined
   const capture = () => {
     if (currentKey === undefined)
       return
@@ -181,6 +183,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     const hash = (traverse || reload) && snapshot ? '' : to.hash
     // also while waiting for the page, which in Nuxt can take a while
     abortOnInput(controller)
+    moves = hash && settle !== false && !keepVisible ? followMoves(controller.signal, settle) : undefined
     function endWait() {
       if (pendingCapture?.finish === endWait) {
         window.removeEventListener('scroll', moved, true)
@@ -247,18 +250,37 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         if (cancelled())
           return
       }
+      // A scroll undone in the same task is only observable at the next scroll event.
+      const missing = !!hash && !document.getElementById(hash.slice(1))
+      const observing = missing && !snapshot && settle !== false
+      if (missing && moves && settle !== false) {
+        // Observe insertions now, before deferring the reset to the next frame.
+        if (observing)
+          awaitSection(hash.slice(1), settle ?? 3000, moves)
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        if (cancelled())
+          return
+      }
       endWait()
       const stay = visit = new AbortController()
       const found = findContainers(containers)
+      // A shared snapshot with no present anchor needs normal late-container binding.
+      const anchor = missing && snapshot ? '' : hash
+      if (hash && !anchor) {
+        moves?.check()
+        if (moves?.moved)
+          return
+        moves?.stop()
+      }
       const restore = (targets: typeof found) => {
-        restoreTracked(targets, snapshot, hash, { signal, settle, until: stay.signal }, (pending) => {
+        restoreTracked(targets, snapshot, anchor, { signal, settle, until: stay.signal, observing, moves: anchor ? moves : undefined }, (pending) => {
           preservePending = pending
         })
       }
       if (named) {
         // A loading view can replace even a selector that matched at ready().
         const tracked = Object.keys(snapshot ?? {}).filter(id => id !== WINDOW && (snapshot?.[id]?.top || snapshot?.[id]?.left))
-        if (settle === false || !tracked.length || hash) {
+        if (settle === false || !tracked.length || anchor) {
           restore(found)
           return
         }
@@ -278,7 +300,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       const scoped = found.filter(({ id, element }) => id === WINDOW || (
         belongsToPage(element, page, roots) && (marked.has(id) || (element !== page && element.contains(page ?? null)) || leaving.includes(element))
       ))
-      if (!ids.length || settle === false || hash) {
+      if (!ids.length || settle === false || anchor) {
         restore([...scoped, ...saved, ...resets])
         return
       }
@@ -400,9 +422,15 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
 
   // A push or replace writes a new state, so this one stays only while Back or Forward has the last word
   routerHistory.listen(() => popped = routerHistory.state)
+  // Any other place ends the wait for a section, also a query link or a link that is refused
+  const endMoves = (to: RouteLocationNormalized, from: RouteLocationNormalized) => {
+    if (to.fullPath !== from.fullPath)
+      moves?.cancelJump()
+  }
   // the old page is still on screen
   router.beforeEach((to, from) => {
     capture()
+    endMoves(to, from)
     if (named && !samePlace(to, from)) {
       const { page, component } = scope()
       if (page)
@@ -410,6 +438,10 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     }
   })
   router.afterEach((to, from, failure) => {
+    // An app's own guard can refuse a link before the one above runs
+    // A superseded guard can finish after a newer visit has started.
+    if (!failure || from === router.currentRoute.value)
+      endMoves(to, from)
     if (!failure)
       navigated(to, from, popped === routerHistory.state)
   })

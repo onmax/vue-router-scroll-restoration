@@ -133,7 +133,8 @@ export interface RestoreScrollOptions {
 /**
  * Scrolls each container to its position in `snapshot`, or to the top when it has none.
  * With a `hash`, decoded as in a Vue Router route, the target element is scrolled into view instead,
- * and the containers that hold it are left to `scrollIntoView`.
+ * and the containers that hold it are left to `scrollIntoView`. A target that is added later is waited
+ * for as long as `settle` allows, until something scrolls or takes the focus.
  */
 export function restoreScroll(
   containers: readonly ScrollContainer[],
@@ -147,6 +148,159 @@ export function restoreScroll(
 // A late binding can share a scroller with an already settling selector.
 const anchoring = new WeakMap<HTMLElement, { previous: string, count: number }>()
 
+/** Keeps the browser from following content that loads above, until `signal` aborts. */
+function stopAnchoring(elements: Iterable<Element>, signal: AbortSignal) {
+  for (const element of new Set(elements)) {
+    if (!(element instanceof HTMLElement))
+      continue
+    const state = anchoring.get(element) ?? { previous: element.style.overflowAnchor, count: 0 }
+    state.count++
+    anchoring.set(element, state)
+    element.style.overflowAnchor = 'none'
+    signal.addEventListener('abort', () => {
+      state.count--
+      if (!state.count) {
+        anchoring.delete(element)
+        element.style.overflowAnchor = state.previous
+      }
+    })
+  }
+}
+
+export interface Moves {
+  /** Only a scroll supersedes the initial position as well as the late jump. */
+  readonly moved: boolean
+  readonly cancelled: boolean
+  cancelJump: () => void
+  signal: AbortSignal
+  stop: () => void
+  /** Stops when an element isn't where it was, before its scroll event tells. */
+  check: () => void
+  /** Takes the place these elements have now as where they were. */
+  accept: (containers: readonly ScrollContainer[]) => void
+}
+
+/** Keep tracking scrolls until the initial write, even if focus has cancelled the late jump. */
+export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
+  const moves = new AbortController()
+  let moved = false
+  const stop = () => moves.abort()
+  let cancelled = false
+  const cancelJump = () => {
+    cancelled = true
+  }
+  signal?.addEventListener('abort', stop, { signal: moves.signal })
+  abortOnInput(moves)
+  // Where each scroller was. One that isn't here was at its start.
+  const places = new Map<Element, ScrollPosition>()
+  // Clamps and our own writes can queue a scroll event for the next frame.
+  const expected = new WeakSet<Element>()
+  const record = (element: Element) => {
+    const previous = places.get(element) ?? { left: 0, top: 0 }
+    if (!reached(element, previous))
+      expected.add(element)
+    places.set(element, { left: element.scrollLeft, top: element.scrollTop })
+  }
+  const scrolled = () => [...document.querySelectorAll('*')].filter(element => element.scrollTop || element.scrollLeft)
+  for (const element of scrolled())
+    places.set(element, { left: element.scrollLeft, top: element.scrollTop })
+  // The browser's own adjustment while the page is replaced would look like a scroll
+  stopAnchoring(places.keys(), moves.signal)
+  const cancelOnScroll = (element: Element) => {
+    moved = true
+    // A scroll elsewhere also preserves the page offset when late content loads above it.
+    const hold = new AbortController()
+    stopAnchoring([...places.keys(), element], hold.signal)
+    const release = () => hold.abort()
+    const timer = setTimeout(release, settle)
+    signal?.addEventListener('abort', release, { signal: hold.signal })
+    hold.signal.addEventListener('abort', () => clearTimeout(timer))
+    stop()
+  }
+  const compare = (element: Element) => {
+    if (moves.signal.aborted)
+      return
+    if (unmoved(element, places.get(element) ?? { left: 0, top: 0 }))
+      record(element)
+    else
+      cancelOnScroll(element)
+  }
+  const compareKnown = () => [...places.keys()].filter(element => element.isConnected).forEach(compare)
+  const observer = new MutationObserver(compareKnown)
+  observer.observe(document, { childList: true, subtree: true })
+  moves.signal.addEventListener('abort', () => {
+    observer.disconnect()
+    places.clear()
+  })
+  window.addEventListener('click', cancelJump, { capture: true, signal: moves.signal })
+  window.addEventListener('focusout', cancelJump, { capture: true, signal: moves.signal })
+  window.addEventListener('focusin', cancelJump, { capture: true, signal: moves.signal })
+  window.addEventListener('scroll', ({ target }) => {
+    const element = target === document ? document.scrollingElement : target
+    if (element instanceof Element) {
+      compare(element)
+      // A round trip within one frame reports only the final position.
+      const queued = pendingJumps.get(element)
+      pendingJumps.delete(element)
+      if (!moved && !expected.delete(element) && !(queued && reached(element, queued)))
+        cancelOnScroll(element)
+    }
+  }, { capture: true, passive: true, signal: moves.signal })
+  return {
+    cancelJump,
+    get cancelled() { return cancelled },
+    get moved() { return moved },
+    signal: moves.signal,
+    stop,
+    check() {
+      compareKnown()
+      scrolled().forEach(compare)
+    },
+    accept(containers) {
+      if (moves.signal.aborted)
+        return
+      containers.forEach(({ element }) => record(element))
+    },
+  }
+}
+
+/** Scrolls to a section once it is added to the page, unless something moved before. */
+export function awaitSection(id: string, settle: number, moves: Moves) {
+  if (moves.signal.aborted)
+    return
+  let frame: number | undefined
+  const observer = new MutationObserver((records) => {
+    const target = document.getElementById(id)
+    // An element that was there and gets the id later isn't the section arriving
+    if (moves.cancelled || !target || !records.some(({ addedNodes }) => [...addedNodes].some(node => node.contains(target))))
+      return
+    // A callback already queued for this frame can scroll away and back.
+    // Give its scroll event a chance to arrive before committing the jump.
+    if (frame !== undefined)
+      cancelAnimationFrame(frame)
+    const commit = () => {
+      frame = undefined
+      if (moves.cancelled || document.getElementById(id) !== target)
+        return
+      moves.check()
+      if (!moves.signal.aborted)
+        jumpToSection(target)
+      moves.stop()
+    }
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(commit)
+    })
+  })
+  observer.observe(document.body, { childList: true, subtree: true })
+  const timer = setTimeout(moves.stop, settle)
+  moves.signal.addEventListener('abort', () => {
+    observer.disconnect()
+    if (frame !== undefined)
+      cancelAnimationFrame(frame)
+    clearTimeout(timer)
+  })
+}
+
 export type PreservePending = (captured: ScrollSnapshot, bindings: readonly ScrollContainer[]) => void
 
 /**
@@ -159,10 +313,17 @@ export function restoreTracked(
   containers: readonly ScrollContainer[],
   snapshot: ScrollSnapshot | undefined,
   hash: string,
-  { signal, settle = 3000, until }: RestoreScrollOptions & { until?: AbortSignal },
+  { signal, settle = 3000, until, moves, observing }: RestoreScrollOptions & { until?: AbortSignal, moves?: Moves, observing?: boolean },
   onPending?: (preserve: PreservePending | undefined) => void,
 ): () => boolean {
-  const target = hash ? document.getElementById(hash.slice(1)) : null
+  const target = hash && !observing ? document.getElementById(hash.slice(1)) : null
+  moves?.check()
+  if (moves?.moved && !target)
+    return () => false
+  // Record positions before our own reset, including when called without a router.
+  const waiting = hash && !target && !snapshot && settle !== false && !signal?.aborted
+    ? moves ?? followMoves(signal, settle)
+    : undefined
   const targets = containers
     .filter(({ element }) => !target || !element.contains(target))
     .map(({ id, element }) => {
@@ -180,7 +341,8 @@ export function restoreTracked(
       }
     })
   // scroll-margin-top on the target sets the offset
-  target?.scrollIntoView({ block: 'start' })
+  if (target)
+    jumpToSection(target)
   // Nothing moves a container off its start, so only the others need to settle
   const settling = targets.filter(({ position }) => position.top !== 0 || position.left !== 0)
   const layoutClamp = ({ element, position, shortened, applied, height, width }: typeof targets[number]) => {
@@ -195,16 +357,18 @@ export function restoreTracked(
     const horizontal = canRetry(element.scrollLeft, position.left, applied.left, element.scrollWidth - element.clientWidth)
     return vertical && horizontal
   }
-  // After input a smaller scroll range can still force the last write toward zero.
-  // Compare against that write, not the desired position the reader may now scroll to.
-  const clamped = (offset: number, previous: number, limit: number) =>
-    Math.abs(offset - previous) < 1 || (short(offset, previous) && Math.abs(offset) >= limit - 1)
-  const forcedClamp = ({ element, applied }: typeof targets[number]) =>
-    clamped(element.scrollTop, applied.top, element.scrollHeight - element.clientHeight)
-    && clamped(element.scrollLeft, applied.left, element.scrollWidth - element.clientWidth)
   let active = false
+  // After input, compare with the last write, not the desired position the reader may now scroll to.
   const owns = (item: typeof targets[number]) =>
-    !item.released && (reached(item.element, item.applied) || (active ? layoutClamp(item) : until && !until.aborted && forcedClamp(item)))
+    !item.released && (reached(item.element, item.applied) || (active ? layoutClamp(item) : until && !until.aborted && unmoved(item.element, item.applied)))
+  // A saved position wins over a section that isn't there yet
+  if (waiting && settle !== false) {
+    waiting.accept(containers)
+    if (!observing)
+      awaitSection(hash.slice(1), settle, waiting)
+  }
+  else
+    moves?.stop()
   if (settle === false || signal?.aborted || !settling.length)
     return () => targets.every(owns)
 
@@ -231,21 +395,7 @@ export function restoreTracked(
   }
   // Content that loads above a restored position can move it without changing the height. The
   // browser's scroll anchoring would follow that content, so it stays off while the restore settles.
-  for (const element of new Set(settling.map(({ element }) => element))) {
-    if (!(element instanceof HTMLElement))
-      continue
-    const state = anchoring.get(element) ?? { previous: element.style.overflowAnchor, count: 0 }
-    state.count++
-    anchoring.set(element, state)
-    element.style.overflowAnchor = 'none'
-    restore.signal.addEventListener('abort', () => {
-      state.count--
-      if (!state.count) {
-        anchoring.delete(element)
-        element.style.overflowAnchor = state.previous
-      }
-    })
-  }
+  stopAnchoring(settling.map(({ element }) => element), restore.signal)
 
   let pending: number | undefined
   const check = () => {
@@ -385,9 +535,34 @@ export function createScrollStore(storageKey: string, limit = 100): ScrollStore 
   }
 }
 
+// A navigation can start between our write and its scroll event in the next frame.
+const pendingJumps = new WeakMap<Element, ScrollPosition>()
+
 /** Scrolls at once, also where CSS sets `scroll-behavior: smooth`. */
 export function jump(element: Element, position: ScrollPosition) {
+  const before = { left: element.scrollLeft, top: element.scrollTop }
   element.scrollTo({ ...position, behavior: 'instant' })
+  rememberJump(element, before)
+}
+
+function jumpToSection(target: Element) {
+  const ancestors = new Map<Element, ScrollPosition>()
+  for (let el = target.parentElement; el; el = el.parentElement)
+    ancestors.set(el, { left: el.scrollLeft, top: el.scrollTop })
+  target.scrollIntoView({ block: 'start' })
+  for (const [element, before] of ancestors)
+    rememberJump(element, before)
+}
+
+function rememberJump(element: Element, before: ScrollPosition) {
+  if (!reached(element, before)) {
+    const applied = { left: element.scrollLeft, top: element.scrollTop }
+    pendingJumps.set(element, applied)
+    globalThis.requestAnimationFrame?.(() => {
+      if (pendingJumps.get(element) === applied)
+        pendingJumps.delete(element)
+    })
+  }
 }
 
 function reached(element: Element, { left, top }: ScrollPosition) {
@@ -397,4 +572,12 @@ function reached(element: Element, { left, top }: ScrollPosition) {
 /** Closer to the start than `position`. Right-to-left and reversed scrollers count down from 0. */
 function short(offset: number, position: number) {
   return Math.abs(offset) <= Math.abs(position) - 1
+}
+
+/** Still at `position`, or forced toward the start by a smaller scroll range. */
+function unmoved(element: Element, { left, top }: ScrollPosition) {
+  const kept = (offset: number, previous: number, limit: number) =>
+    Math.abs(offset - previous) < 1 || (short(offset, previous) && Math.abs(offset) >= limit - 1)
+  return kept(element.scrollTop, top, element.scrollHeight - element.clientHeight)
+    && kept(element.scrollLeft, left, element.scrollWidth - element.clientWidth)
 }

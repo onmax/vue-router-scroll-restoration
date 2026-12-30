@@ -54,6 +54,13 @@ async function navigate(page: Page, name: string, text: string) {
   await expect(page.locator(title)).toHaveText(text)
 }
 
+async function push(page: Page, path: string) {
+  await page.evaluate(async (path) => {
+    const root: Element & { __vue_app__?: App } = document.querySelector('#app, #__nuxt')!
+    await root.__vue_app__!.config.globalProperties.$router.push(path)
+  }, path)
+}
+
 async function goBackTo(page: Page, text: string) {
   await page.goBack()
   await expect(page.locator(title)).toHaveText(text)
@@ -929,6 +936,157 @@ test('9. Back, Forward and reload on a hash URL restore the saved position', asy
   await page.reload()
   await expect(page.locator(title)).toHaveText('Hash')
   await expectTop(page, 4000)
+})
+
+test('9. a section that loads after its page scrolls into view', async ({ page }) => {
+  const inset = () => page.getByTestId('section-5').evaluate(el =>
+    el.getBoundingClientRect().top - document.querySelector('[data-scroll-root]')!.getBoundingClientRect().top)
+  await open(page, '/hash?late#section-5', 'Hash')
+  await expect(page.getByTestId('section-5')).toBeAttached()
+  await expect.poll(inset).toBeCloseTo(40, 0)
+
+  await open(page, '/long', 'Long')
+  await scrollTo(page, 900)
+  await push(page, '/hash?late#section-5')
+  await expect(page.getByTestId('section-5')).toBeAttached()
+  await expect.poll(inset).toBeCloseTo(40, 0)
+})
+
+for (const [name, move] of Object.entries({
+  'page scroll': () => {
+    document.querySelector('[data-scroll-root]')!.scrollTop = 120
+  },
+  'focus followed by a scroll': () => {
+    document.querySelector<HTMLElement>('nav a')!.focus({ preventScroll: true })
+    document.querySelector('[data-scroll-root]')!.scrollTop = 120
+  },
+  'same-frame scroll': () => {
+    const nav = document.querySelector('nav')!
+    nav.scrollTop = 40
+    nav.scrollTop = 0
+  },
+  'focus': () => {
+    const link = document.querySelector('nav a') as HTMLElement
+    link.focus({ preventScroll: true })
+    link.blur()
+  },
+  'scroll': () => {
+    const nav = document.querySelector('nav')!
+    nav.scrollTop = 40
+    setTimeout(() => nav.scrollTop = 0, 100)
+  },
+})) {
+  for (const early of [true, false]) {
+    test(`9. a ${name} that ${early ? 'comes before the page is ready' : 'comes after the page opens'} ends the wait for a section`, async ({ page }) => {
+      await open(page, '/long', 'Long')
+      await page.addStyleTag({ content: 'nav { height: 100px; overflow: auto }' })
+      if (early && (name === 'focus' || name === 'same-frame scroll'))
+        await scrollTo(page, 300)
+      if (early) {
+        // Runs once the route has changed and before the page renders
+        await page.evaluate((source) => {
+          const { pushState } = history
+          history.pushState = function (...args) {
+            pushState.apply(this, args)
+            queueMicrotask(new Function(`(${source})()`) as () => void)
+          }
+        }, move.toString())
+      }
+      await push(page, '/hash?late#section-5')
+      await expect(page.locator(title)).toHaveText('Hash')
+      if (!early) {
+        await expect(page.getByTestId('section-5')).not.toBeAttached()
+        await page.evaluate(move)
+      }
+      await expect(page.getByTestId('section-5')).toBeAttached()
+      const initial = early && name === 'same-frame scroll' ? 300 : 0
+      await expectTop(page, name === 'page scroll' || name === 'focus followed by a scroll' ? 120 : initial)
+    })
+  }
+}
+
+test('9. an overtaken navigation cannot cancel the next page’s late section', async ({ page }) => {
+  await open(page, '/long', 'Long')
+  await page.evaluate(async () => {
+    const root: Element & { __vue_app__?: App } = document.querySelector('#app, #__nuxt')!
+    const router = root.__vue_app__!.config.globalProperties.$router
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      const remove = router.beforeResolve(() => {
+        remove()
+        resolve()
+        return new Promise<void>(resume => release = resume)
+      })
+    })
+    const older = router.push('/other')
+    await blocked
+    await router.push('/hash?late#section-5')
+    release()
+    await older
+  })
+  await expect(page.getByTestId('section-5')).toBeAttached()
+  await expect.poll(() => page.locator(root).evaluate(el => el.scrollTop)).toBeGreaterThan(2000)
+})
+
+for (const timing of ['same task', 'animation callback']) {
+  test(`9. a scroll undone in the ${timing} before the section jump cancels it`, async ({ page }) => {
+    await open(page, '/hash#added', 'Hash')
+    await page.addStyleTag({ content: 'nav { height: 100px; overflow: auto }' })
+    await page.waitForTimeout(400)
+    await page.evaluate((timing) => {
+      const move = () => {
+        const nav = document.querySelector('nav')!
+        nav.scrollTop = 40
+        nav.scrollTop = 0
+      }
+      if (timing === 'same task')
+        move()
+      else
+        requestAnimationFrame(move)
+      document.querySelector('[data-testid="section-encoded"]')!.insertAdjacentHTML('beforeend', '<div style="margin-top:400px" id="added">Added</div>')
+    }, timing)
+    await expectTop(page, 0)
+  })
+}
+
+test('9. a shared position survives replacement of the container with a missing hash', async ({ page }, info) => {
+  test.skip(info.project.name.includes('-zero'), 'Replace the named layout container.')
+  await open(page, '/items', 'Items')
+  await scrollTo(page, 900)
+  await navigate(page, 'other', 'Other')
+  await push(page, '/items#missing')
+  await expectTop(page, 900)
+  await page.locator(root).evaluate(el => el.replaceWith(el.cloneNode(true)))
+  await expectTop(page, 900)
+})
+
+test('9. a shared position at zero wins over a late section', async ({ page }) => {
+  await open(page, '/items', 'Items')
+  await navigate(page, 'other', 'Other')
+  await push(page, '/items#late-item')
+  await expect(page.locator(title)).toHaveText('Items')
+  await page.waitForTimeout(400)
+  await page.getByTestId('overview').evaluate(el => el.insertAdjacentHTML('beforeend', '<div id="late-item">Late item</div>'))
+  await expectTop(page, 0)
+})
+
+test('9. input, a query link and an id on an old element don\'t scroll to a late section', async ({ page }) => {
+  for (const [hash, act] of [
+    ['section-5', () => page.keyboard.press('Shift')],
+    ['section-5', () => page.getByTestId('title').dispatchEvent('click')],
+    ['section-5', () => push(page, '/hash?late&sort=name#section-5')],
+    ['gained', () => page.getByTestId('section-encoded').evaluate(el => el.id = 'gained')],
+  ] as const) {
+    await open(page, '/other', 'Other')
+    await push(page, `/hash?late#${hash}`)
+    await expect(page.locator(title)).toHaveText('Hash')
+    // An id that is there once the page is ready counts, and Nuxt's is ready later than it shows
+    await page.waitForTimeout(400)
+    await expect(page.getByTestId('section-5')).not.toBeAttached()
+    await act()
+    await expect(page.getByTestId('section-5')).toBeAttached()
+    await expectTop(page, 0)
+  }
 })
 
 test('10. window and element containers restore independently', async ({ page }) => {
