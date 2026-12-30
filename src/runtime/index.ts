@@ -88,8 +88,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       return { component, page: mounted, roots: mounted instanceof Element ? [mounted] : [] }
     }
     root = mounted?.$.root ?? root
-    // SAFETY: Vue sets `suspense` on every instance but leaves it out of the public type.
-    if (mounted && isHolding((mounted.$ as unknown as VNode).suspense))
+    // Vue sets `suspense` on every instance but leaves it out of the public type.
+    const instance: (ComponentInternalInstance & { suspense?: VNode['suspense'] }) | undefined = mounted?.$
+    if (isHolding(instance?.suspense))
       mounted = undefined
     // Nuxt can remount a keyed page on the same record. The outgoing
     // RouterView unmount hook can clear the new instance after it mounted.
