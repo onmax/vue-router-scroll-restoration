@@ -1,4 +1,4 @@
-import type { ScrollSnapshot } from './core'
+import type { PreservePending, ScrollSnapshot } from './core'
 import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import type { ComponentPublicInstance, VNode } from 'vue'
 import { isVNode, nextTick } from 'vue'
@@ -91,7 +91,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   }
 
   let previous: Element[] = []
-  let preservePending: ((captured: ScrollSnapshot) => void) | undefined
+  let preservePending: PreservePending | undefined
   let stopWatching: (() => void) | undefined
   const capture = () => {
     if (currentKey === undefined)
@@ -107,7 +107,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       previous = found.map(container => container.element)
     }
     const captured = captureScroll(found)
-    preservePending?.(captured)
+    preservePending?.(captured, found)
     store.set(currentKey, captured)
   }
 
@@ -182,12 +182,12 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
           return
         }
         const deadline = performance.now() + (settle ?? 3000)
-        let preserveFound: ((captured: ScrollSnapshot) => void) | undefined
+        let preserveFound: PreservePending | undefined
         restoreTracked(found, snapshot, hash, { signal, settle }, (pending) => {
           preserveFound = pending
         })
-        preservePending = (captured) => {
-          preserveFound?.(captured)
+        preservePending = (captured, bindings) => {
+          preserveFound?.(captured, bindings)
           if (!signal.aborted && performance.now() < deadline) {
             for (const [id, position] of missing)
               captured[id] ??= position
@@ -212,7 +212,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       }
 
       const initial = scoped.filter(({ id }) => !marked.has(id))
-      let preserveInitial: ((captured: ScrollSnapshot) => void) | undefined
+      let preserveInitial: PreservePending | undefined
       restoreTracked([...initial, ...resets], snapshot, '', { signal, settle }, (pending) => {
         preserveInitial = pending
       })
@@ -243,11 +243,14 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         }
       }
       bind([...saved, ...scoped.filter(({ id }) => marked.has(id))], duration)
-      preservePending = (captured) => {
-        preserveInitial?.(captured)
+      preservePending = (captured, bindings) => {
+        preserveInitial?.(captured, bindings)
         for (const id of ids) {
           const item = bound.get(id)
           const position = snapshot?.[id]
+          const current = bindings.find(binding => binding.id === id)
+          if (current && current.element !== item?.element)
+            continue
           if (position && (item ? item.ownsPosition() : !captured[id]))
             captured[id] = position
         }

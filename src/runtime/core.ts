@@ -144,6 +144,8 @@ export function restoreScroll(
   restoreTracked(containers, snapshot, hash, options)
 }
 
+export type PreservePending = (captured: ScrollSnapshot, bindings: readonly ScrollContainer[]) => void
+
 /**
  * Whether the most recent write is still ours when a saved path moves.
  * @internal
@@ -153,7 +155,7 @@ export function restoreTracked(
   snapshot: ScrollSnapshot | undefined,
   hash: string,
   { signal, settle = 3000 }: RestoreScrollOptions,
-  onPending?: (preserve: ((captured: ScrollSnapshot) => void) | undefined) => void,
+  onPending?: (preserve: PreservePending | undefined) => void,
 ): () => boolean {
   const target = hash ? document.getElementById(hash.slice(1)) : null
   const targets = containers
@@ -191,7 +193,11 @@ export function restoreTracked(
   let active = false
   const owns = (item: typeof targets[number]) =>
     !item.released && (reached(item.element, item.applied) || (active && layoutClamp(item)))
-  const ownsPosition = () => targets.every(owns)
+  let flush: (() => void) | undefined
+  const ownsPosition = () => {
+    flush?.()
+    return targets.every(owns)
+  }
   if (settle === false || signal?.aborted || !settling.length)
     return ownsPosition
 
@@ -201,9 +207,11 @@ export function restoreTracked(
   restore.signal.addEventListener('abort', () => active = false)
   abortOnInput(restore)
   if (onPending) {
-    onPending((captured) => {
+    onPending((captured, bindings) => {
+      flush?.()
       for (const item of settling) {
-        if (owns(item))
+        const current = bindings.find(({ id }) => id === item.id)
+        if ((!current || current.element === item.element) && owns(item))
           captured[item.id] = item.position
       }
     })
@@ -255,7 +263,7 @@ export function restoreTracked(
   // resize. Observing only the children keeps the browser's per-frame resize checks small on large
   // pages; content that grows inside them resizes them too.
   const resizes = new ResizeObserver(schedule)
-  const mutations = new MutationObserver((records) => {
+  const processRecords = (records: MutationRecord[]) => {
     for (const { type, target: parent, addedNodes, removedNodes } of records) {
       for (const item of settling) {
         if (!item.element.contains(parent))
@@ -271,7 +279,13 @@ export function restoreTracked(
       }
     }
     schedule()
-  })
+  }
+  const mutations = new MutationObserver(processRecords)
+  flush = () => {
+    const records = mutations.takeRecords()
+    if (records.length)
+      processRecords(records)
+  }
   for (const { element } of settling) {
     resizes.observe(element)
     for (const child of element.children)
