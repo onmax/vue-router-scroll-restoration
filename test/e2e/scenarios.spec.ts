@@ -101,6 +101,8 @@ async function beginLateRestore(page: Page) {
   await lateContentArrived(page)
   await scrollTo(page, 3500)
   await navigate(page, 'other', 'Other')
+  // Nuxt can show the title a frame before it resets the shared scroller.
+  await expectTop(page, 0)
   await goBackTo(page, 'Late')
 }
 
@@ -443,13 +445,14 @@ for (const lateMount of [false, true]) {
     const mount = () => page.evaluate(() => {
       const panel = document.createElement('div')
       panel.dataset.scrollRestorationId = 'temporary'
-      panel.style.cssText = 'position:fixed; height:100px; overflow:auto; pointer-events:none'
+      panel.style.cssText = 'position:fixed; width:100px; height:100px; overflow:auto; pointer-events:none'
       panel.innerHTML = '<div style="height:1000px"></div>'
       document.body.append(panel)
     })
     const panel = page.locator('[data-scroll-restoration-id="temporary"]')
     await mount()
     await panel.evaluate(el => el.scrollTop = 500)
+    await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(500)
     await scrollTo(page, 1200)
     await navigate(page, 'other', 'Other')
     await expectTop(page, 0)
