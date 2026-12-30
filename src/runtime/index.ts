@@ -176,7 +176,23 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         })
       }
       if (named) {
-        restore(found)
+        const missing = Object.entries(snapshot ?? {}).filter(([id]) => !found.some(container => container.id === id))
+        if (settle === false || !missing.length) {
+          restore(found)
+          return
+        }
+        const deadline = performance.now() + (settle ?? 3000)
+        let preserveFound: ((captured: ScrollSnapshot) => void) | undefined
+        restoreTracked(found, snapshot, hash, { signal, settle }, (pending) => {
+          preserveFound = pending
+        })
+        preservePending = (captured) => {
+          preserveFound?.(captured)
+          if (!signal.aborted && performance.now() < deadline) {
+            for (const [id, position] of missing)
+              captured[id] ??= position
+          }
+        }
         return
       }
 
