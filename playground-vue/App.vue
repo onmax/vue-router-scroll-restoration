@@ -21,6 +21,12 @@ import FixtureLayout from '../fixtures/FixtureLayout.vue'
       </Suspense>
     </RouterView>
     <RouterLink
+      to="/async?filter=1"
+      replace
+      data-testid="replace-query"
+      hidden
+    />
+    <RouterLink
       v-for="to in ['/swap/other', '/keyed/2']"
       :key="to"
       :to="to"

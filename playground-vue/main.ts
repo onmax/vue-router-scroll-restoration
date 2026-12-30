@@ -41,7 +41,7 @@ if (import.meta.env.MODE !== 'without-restoration')
         containers: ['window', '[data-scroll-root]'],
         async ready(to) {
           await nextTick()
-          while (waitForAsync && to.path === '/async' && router.currentRoute.value === to && document.querySelector('[data-testid="title"]')?.textContent?.trim() !== 'Async')
+          while (waitForAsync && to.path === '/async' && router.currentRoute.value.path === to.path && document.querySelector('[data-testid="title"]')?.textContent?.trim() !== 'Async')
             await new Promise(resolve => requestAnimationFrame(resolve))
         },
       })
