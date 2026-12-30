@@ -953,19 +953,27 @@ test('9. a section that loads after its page scrolls into view', async ({ page }
 })
 
 for (const [name, move] of Object.entries({
-  focus: () => {
+  'page scroll': () => {
+    document.querySelector('[data-scroll-root]')!.scrollTop = 120
+  },
+  'same-frame scroll': () => {
+    const nav = document.querySelector('nav')!
+    nav.scrollTop = 40
+    nav.scrollTop = 0
+  },
+  'focus': () => {
     const link = document.querySelector('nav a') as HTMLElement
     link.focus({ preventScroll: true })
     link.blur()
   },
-  scroll: () => {
+  'scroll': () => {
     const nav = document.querySelector('nav')!
     nav.scrollTop = 40
     setTimeout(() => nav.scrollTop = 0, 100)
   },
 })) {
   for (const early of [true, false]) {
-    test(`9. a ${name} that ${early ? 'comes before the page is ready' : 'is undone'} ends the wait for a section`, async ({ page }) => {
+    test(`9. a ${name} that ${early ? 'comes before the page is ready' : 'comes after the page opens'} ends the wait for a section`, async ({ page }) => {
       await open(page, '/long', 'Long')
       await page.addStyleTag({ content: 'nav { height: 100px; overflow: auto }' })
       if (early) {
@@ -985,14 +993,25 @@ for (const [name, move] of Object.entries({
         await page.evaluate(move)
       }
       await expect(page.getByTestId('section-5')).toBeAttached()
-      await expectTop(page, 0)
+      await expectTop(page, name === 'page scroll' ? 120 : 0)
     })
   }
 }
 
+test('9. a shared position at zero wins over a late section', async ({ page }) => {
+  await open(page, '/items', 'Items')
+  await navigate(page, 'other', 'Other')
+  await push(page, '/items#late-item')
+  await expect(page.locator(title)).toHaveText('Items')
+  await page.waitForTimeout(400)
+  await page.getByTestId('overview').evaluate(el => el.insertAdjacentHTML('beforeend', '<div id="late-item">Late item</div>'))
+  await expectTop(page, 0)
+})
+
 test('9. input, a query link and an id on an old element don\'t scroll to a late section', async ({ page }) => {
   for (const [hash, act] of [
     ['section-5', () => page.keyboard.press('Shift')],
+    ['section-5', () => page.getByTestId('title').dispatchEvent('click')],
     ['section-5', () => push(page, '/hash?late&sort=name#section-5')],
     ['gained', () => page.getByTestId('section-encoded').evaluate(el => el.id = 'gained')],
   ] as const) {

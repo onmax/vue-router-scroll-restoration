@@ -184,12 +184,22 @@ export function followMoves(signal?: AbortSignal): Moves {
   abortOnInput(moves)
   // Where each scroller was. One that isn't here was at its start.
   const places = new Map<Element, ScrollPosition>()
-  const record = (element: Element) => places.set(element, { left: element.scrollLeft, top: element.scrollTop })
+  // Clamps and our own writes can queue a scroll event for the next frame.
+  const expected = new WeakSet<Element>()
+  const record = (element: Element) => {
+    const previous = places.get(element) ?? { left: 0, top: 0 }
+    if (!reached(element, previous))
+      expected.add(element)
+    places.set(element, { left: element.scrollLeft, top: element.scrollTop })
+  }
   const scrolled = () => [...document.querySelectorAll('*')].filter(element => element.scrollTop || element.scrollLeft)
-  scrolled().forEach(record)
+  for (const element of scrolled())
+    places.set(element, { left: element.scrollLeft, top: element.scrollTop })
   // The browser's own adjustment while the page is replaced would look like a scroll
   stopAnchoring(places.keys(), moves.signal)
   const compare = (element: Element) => {
+    if (moves.signal.aborted)
+      return
     if (unmoved(element, places.get(element) ?? { left: 0, top: 0 }))
       record(element)
     else
@@ -198,12 +208,20 @@ export function followMoves(signal?: AbortSignal): Moves {
   const compareKnown = () => [...places.keys()].filter(element => element.isConnected).forEach(compare)
   const observer = new MutationObserver(compareKnown)
   observer.observe(document, { childList: true, subtree: true })
-  moves.signal.addEventListener('abort', () => observer.disconnect())
+  moves.signal.addEventListener('abort', () => {
+    observer.disconnect()
+    places.clear()
+  })
+  window.addEventListener('click', stop, { capture: true, signal: moves.signal })
   window.addEventListener('focusin', stop, { capture: true, signal: moves.signal })
   window.addEventListener('scroll', ({ target }) => {
     const element = target === document ? document.scrollingElement : target
-    if (element instanceof Element)
+    if (element instanceof Element) {
       compare(element)
+      // A round trip within one frame reports only the final position.
+      if (!expected.delete(element))
+        stop()
+    }
   }, { capture: true, passive: true, signal: moves.signal })
   return {
     signal: moves.signal,
@@ -256,6 +274,12 @@ export function restoreTracked(
 ): () => boolean {
   const target = hash ? document.getElementById(hash.slice(1)) : null
   moves?.check()
+  if (moves?.signal.aborted && !target)
+    return () => false
+  // Record positions before our own reset, including when called without a router.
+  const waiting = hash && !target && !snapshot && settle !== false && !signal?.aborted
+    ? moves ?? followMoves(signal)
+    : undefined
   const targets = containers
     .filter(({ element }) => !target || !element.contains(target))
     .map(({ id, element }) => {
@@ -293,8 +317,8 @@ export function restoreTracked(
   const owns = (item: typeof targets[number]) =>
     !item.released && (reached(item.element, item.applied) || (active ? layoutClamp(item) : until && !until.aborted && unmoved(item.element, item.applied)))
   // A saved position wins over a section that isn't there yet
-  if (hash && !target && !settling.length && settle !== false && !signal?.aborted)
-    awaitSection(hash.slice(1), settle, moves ?? followMoves(signal), containers)
+  if (waiting && settle !== false)
+    awaitSection(hash.slice(1), settle, waiting, containers)
   else
     moves?.stop()
   if (settle === false || signal?.aborted || !settling.length)
