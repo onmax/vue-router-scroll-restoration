@@ -587,15 +587,17 @@ test('7. a new navigation cancels a pending restore', async ({ page }) => {
 
 for (const mode of ['missing', 'late-mounted', 'replaced', 'mounted after input']) {
   test(`7. Forward keeps the position of a ${mode} named container`, async ({ page }, info) => {
-    test.skip(info.project.name.includes('-zero'), 'The panel is outside the routed page.')
+    const inside = mode === 'mounted after input'
+    test.skip(!inside && info.project.name.includes('-zero'), 'The panel is outside the routed page.')
     await open(page, '/long', 'Long')
-    const mount = () => page.evaluate(() => {
+    const mount = () => page.evaluate((inside) => {
       const panel = document.createElement('div')
       panel.dataset.scrollRestorationId = 'temporary'
       panel.style.cssText = 'position:fixed; width:100px; height:100px; overflow:auto; pointer-events:none'
       panel.innerHTML = '<div style="height:1000px"></div>'
-      document.body.append(panel)
-    })
+      const parent = inside ? document.querySelector('[data-testid="title"]')!.parentElement! : document.body
+      parent.append(panel)
+    }, inside)
     const panel = page.locator('[data-scroll-restoration-id="temporary"]')
     await mount()
     await panel.evaluate(el => el.scrollTop = 500)
@@ -603,7 +605,7 @@ for (const mode of ['missing', 'late-mounted', 'replaced', 'mounted after input'
     await scrollTo(page, 1200)
     await navigate(page, 'other', 'Other')
     await expectTop(page, 0)
-    if (mode !== 'replaced')
+    if (!inside && mode !== 'replaced')
       await panel.evaluate(el => el.remove())
     await goBackTo(page, 'Long')
     await expectTop(page, 1200)
@@ -623,10 +625,14 @@ for (const mode of ['missing', 'late-mounted', 'replaced', 'mounted after input'
     }
     await goForwardTo(page, 'Other')
     await expectTop(page, 0)
-    if (mode !== 'missing')
-      await panel.evaluate(el => el.remove())
-    await mount()
+    if (!inside) {
+      if (mode !== 'missing')
+        await panel.evaluate(el => el.remove())
+      await mount()
+    }
     await goBackTo(page, 'Long')
+    if (inside)
+      await mount()
     await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(500)
   })
 }

@@ -311,6 +311,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         const deadline = performance.now() + duration
         const bound = new Map<string, { element: Element, controller: AbortController, left: number, top: number, ownsPosition: () => boolean }>()
         const released = new Set<string>()
+        const stable = (id: string) => named || !id.startsWith(':root>')
         function appPositioned(element: Element) {
           // A selector may already have applied a clamped offset before its alias appeared.
           return (element.scrollLeft !== 0 || element.scrollTop !== 0)
@@ -321,7 +322,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
           for (const [id, old] of bound) {
             if (next.get(id) === old.element)
               continue
-            if (named && !old.ownsPosition())
+            if (stable(id) && !old.ownsPosition())
               released.add(id)
             old.controller.abort()
             bound.delete(id)
@@ -331,7 +332,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
           if (signal.aborted)
             return
           for (const [id, element] of next) {
-            if (named && matches !== firstMatches && !bound.has(id) && appPositioned(element))
+            if (stable(id) && matches !== firstMatches && !bound.has(id) && appPositioned(element))
               released.add(id)
             if (bound.has(id) || released.has(id))
               continue
@@ -351,9 +352,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
             const position = snapshot?.[id]
             const current = bindings.find(binding => binding.id === id)
             // Capture can run synchronously before the observer sees a replacement.
-            if (current && current.element !== item?.element && (!named || appPositioned(current.element)))
+            if (current && current.element !== item?.element && (!stable(id) || appPositioned(current.element)))
               continue
-            if (position && (item ? item.ownsPosition() : named || !captured[id]))
+            if (position && (item ? item.ownsPosition() : stable(id) || !captured[id]))
               captured[id] = position
           }
         }
@@ -373,14 +374,15 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         })
         // Without names, a late insertion after input can still reveal a temporary binding that
         // needs to be undone before the deadline.
-        if (named) {
+        if (trackedIds.some(stable)) {
           signal.addEventListener('abort', () => {
-            observer.disconnect()
+            if (named)
+              observer.disconnect()
             // Late panels no longer receive writes. Remember their first scroll even if
             // the reader subsequently returns to zero before capture.
             window.addEventListener('scroll', (event) => {
               for (const { id, element } of resolve()) {
-                if (element === event.target && bound.get(id)?.element !== element)
+                if (element === event.target && stable(id) && bound.get(id)?.element !== element)
                   released.add(id)
               }
             }, { capture: true, passive: true, signal: stay.signal })
