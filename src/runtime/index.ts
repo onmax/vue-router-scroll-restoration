@@ -171,7 +171,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       preservePending = undefined
       const found = findContainers(containers)
       if (named) {
-        restoreScroll(found, snapshot, hash, { signal, settle })
+        restoreTracked(found, snapshot, hash, { signal, settle }, (pending) => {
+          preservePending = pending
+        })
         return
       }
 

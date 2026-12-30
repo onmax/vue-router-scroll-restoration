@@ -153,6 +153,7 @@ export function restoreTracked(
   snapshot: ScrollSnapshot | undefined,
   hash: string,
   { signal, settle = 3000 }: RestoreScrollOptions,
+  onPending?: (preserve: ((captured: ScrollSnapshot) => void) | undefined) => void,
 ): () => boolean {
   const target = hash ? document.getElementById(hash.slice(1)) : null
   const targets = containers
@@ -161,6 +162,7 @@ export function restoreTracked(
       const position = snapshot?.[id] ?? { left: 0, top: 0 }
       element.scrollTo(position)
       return {
+        id,
         element,
         position,
         applied: { left: element.scrollLeft, top: element.scrollTop },
@@ -174,14 +176,24 @@ export function restoreTracked(
   target?.scrollIntoView({ block: 'start' })
   // Nothing moves a container off its start, so only the others need to settle
   const settling = targets.filter(({ position }) => position.top !== 0 || position.left !== 0)
-  const ownsPosition = () => targets.every(({ element, released, applied }) =>
-    !released && element.scrollTop === applied.top && element.scrollLeft === applied.left)
+  const owns = ({ element, released, applied }: typeof targets[number]) =>
+    !released && element.scrollTop === applied.top && element.scrollLeft === applied.left
+  const ownsPosition = () => targets.every(owns)
   if (settle === false || signal?.aborted || !settling.length)
     return ownsPosition
 
   const restore = new AbortController()
   signal?.addEventListener('abort', () => restore.abort(), { signal: restore.signal })
   abortOnInput(restore)
+  if (onPending) {
+    onPending((captured) => {
+      for (const item of settling) {
+        if (owns(item))
+          captured[item.id] = item.position
+      }
+    })
+    restore.signal.addEventListener('abort', () => onPending(undefined))
+  }
   const timer = setTimeout(() => restore.abort(), settle)
   restore.signal.addEventListener('abort', () => clearTimeout(timer))
   // Content that loads above a restored position can move it without changing the height. The

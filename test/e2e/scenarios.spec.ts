@@ -374,6 +374,17 @@ test('7. a new navigation cancels a pending restore', async ({ page }) => {
   await expectTop(page, 800)
 })
 
+test('7. Forward while late content is settling keeps the target for the next Back', async ({ page }) => {
+  await beginLateRestore(page)
+  await expect(page.getByTestId('late-count')).toHaveText('40')
+  await expect.poll(() => page.locator(root).evaluate(el => el.scrollTop > 0 && el.scrollTop < 3500)).toBe(true)
+  await goForwardTo(page, 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Late')
+  await lateContentArrived(page)
+  await expectTop(page, 3500)
+})
+
 test('7. Forward before the page is ready keeps the position for the next Back', async ({ page }, info) => {
   test.skip(!info.project.name.startsWith('nuxt-'), 'Nuxt waits for page:loading:end before restoring.')
   await open(page, '/late', 'Late')
