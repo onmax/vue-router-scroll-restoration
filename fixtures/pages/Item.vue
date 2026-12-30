@@ -12,7 +12,7 @@ const route = useRoute()
       data-testid="back-to-overview"
     >Back to items</RouterLink>
     <RouterLink
-      to="/items/2"
+      :to="route.path.replace(/\d+$/, '2')"
       data-testid="next-item"
     >Next item</RouterLink>
     <h1 data-testid="title">

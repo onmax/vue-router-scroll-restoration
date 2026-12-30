@@ -249,6 +249,43 @@ test('5. async page restores after Suspense renders', async ({ page }) => {
   await expectTop(page, 1700)
 })
 
+test('5. the page being left stays put until an async page renders', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('-zero'), 'With named containers, `ready` decides when the page is on screen.')
+  await open(page, '/async', 'Async')
+  await scrollTo(page, 800)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Async')
+  await expectTop(page, 800)
+  const moved = await page.evaluate(() => window.scenarioScrollTrace.filter(({ path, title, top }) => path === '/async' && title === 'Other' && top))
+  expect(moved).toEqual([])
+})
+
+for (const [name, path, text, link] of [
+  ['the same component', '/keyed/1', 'Async', '/keyed/2'],
+  ['a function component', '/functional', 'Functional', 'nav-async'],
+] as const) {
+  test(`5. ${name} stays put until an async page replaces it`, async ({ page }, info) => {
+    test.skip(!info.project.name.startsWith('vue-zero'), 'Named containers restore without waiting for the page.')
+    await open(page, path, text)
+    await scrollTo(page, 800)
+    const tops = await page.evaluate(link => new Promise((resolve) => {
+      const heading = document.querySelector('[data-testid="title"]')!
+      const seen = new Set<number>()
+      const sample = () => {
+        if (!heading.isConnected)
+          return resolve([...seen])
+        seen.add(document.querySelector('[data-scroll-root]')!.scrollTop)
+        requestAnimationFrame(sample)
+      }
+      sample()
+      document.querySelector<HTMLElement>(`[data-testid="${link}"]`)!.click()
+    }), link)
+    expect(tops).toEqual([800])
+    await expectTop(page, 0)
+  })
+}
+
 test('5. leaving an async page while it hydrates keeps its position', async ({ page }, info) => {
   test.skip(info.project.name.startsWith('vue-'), 'The Vite playground renders nothing before it mounts.')
   // The page awaits 400 ms in setup: stretched, it is still hydrating when the link is clicked
@@ -562,6 +599,15 @@ test('12. a fresh load after Back starts at the top', async ({ page }) => {
   await expectTop(page, 0)
 })
 
+test('12. reload restores in an app that mounts once the router is ready', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-'), 'Nuxt mounts the app itself.')
+  await open(page, '/long?mount-when-ready', 'Long')
+  await scrollTo(page, 800)
+  await page.reload()
+  await expect(page.locator(title)).toHaveText('Long')
+  await expectTop(page, 800)
+})
+
 test('13. per-route false and function policies keep position', async ({ page }) => {
   await open(page, '/long', 'Long')
   await scrollTo(page, 1200)
@@ -630,6 +676,17 @@ test('17. Back to a page with a transition from a page without one restores', as
   await navigate(page, 'other', 'Other')
   await goBackTo(page, 'Fade')
   await expectTop(page, 1500)
+})
+
+test('17. Back restores when the old page leaves before the new one mounts', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-zero'), 'Named containers restore without waiting for the page.')
+  await open(page, '/swap/long', 'Long')
+  await scrollTo(page, 800)
+  await page.getByTestId('/swap/other').evaluate((el: HTMLElement) => el.click())
+  await expect(page.locator(title)).toHaveText('Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Long')
+  await expectTop(page, 800)
 })
 
 test('16. SSR renders HTML and navigates without hydration warnings', async ({ page, request }, info) => {
@@ -747,6 +804,17 @@ test('18. a parent route sidebar stays put between child pages', async ({ page }
   await goBackTo(page, 'Item 1')
   await expectTop(page, 0)
   expect(await sidebar.evaluate(el => el.scrollTop)).toBe(40)
+})
+
+test('18. Back between two pages of the same route restores', async ({ page }) => {
+  await open(page, '/product/1', 'Item 1')
+  await scrollTo(page, 800)
+  // A real click would first scroll the link into view
+  await page.getByTestId('next-item').evaluate((el: HTMLElement) => el.click())
+  await expect(page.locator(title)).toHaveText('Item 2')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Item 1')
+  await expectTop(page, 800)
 })
 
 test('18. a new marked panel keeps its initial position on push', async ({ page }, info) => {

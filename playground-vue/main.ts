@@ -25,6 +25,8 @@ const router = createRouter({
   routes: [
     ...routes.map(toRecord),
     { path: '/functional', component: functional },
+    ...['Long', 'Other'].map(page => toRecord({ path: `/swap/${page.toLowerCase()}`, page, meta: { swap: true } })),
+    toRecord({ path: '/keyed/:id', page: 'Async', meta: { keyed: true } }),
     { path: '/group', children: [toRecord({ path: ':id', page: 'Panel' })] },
   ],
 })
@@ -34,4 +36,9 @@ if (import.meta.env.MODE !== 'without-restoration')
   // `--mode zero-config` names no container, for the tests of the default
   setupScrollRestoration(router, import.meta.env.MODE === 'zero-config' ? {} : { containers: ['window', '[data-scroll-root]'] })
 
-createApp(App).use(router).mount('#app')
+const app = createApp(App).use(router)
+// Some apps mount once the router is ready
+if (new URLSearchParams(location.search).has('mount-when-ready'))
+  router.isReady().then(() => app.mount('#app'))
+else
+  app.mount('#app')

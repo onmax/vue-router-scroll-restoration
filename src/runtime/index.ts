@@ -1,6 +1,6 @@
 import type { ScrollSnapshot } from './core'
 import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } from 'vue-router'
-import type { ComponentPublicInstance, VNode } from 'vue'
+import type { ComponentInternalInstance, ComponentPublicInstance, VNode } from 'vue'
 import { isVNode, nextTick } from 'vue'
 import { START_LOCATION } from 'vue-router'
 import { abortOnInput, belongsToPage, captureScroll, createScrollStore, findContainers, findPageContainers, resolvePagePaths, restoreScroll, restoreTracked, WINDOW } from './core'
@@ -71,23 +71,35 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   let currentKey: string | undefined
   let traversing = false
   let restoring: AbortController | undefined
+  let root: ComponentInternalInstance | undefined
+  // a function component has no instance to recognise it by
+  let left: { page: Node, component: unknown } | undefined
 
   function scope() {
     const { matched } = router.currentRoute.value
     const records = matched.filter(record => record.components?.default)
     const leaf = records.at(-1)
+    const component = leaf?.components?.default
     let mounted = leaf?.instances.default
-    // Nuxt can remount a keyed child on the same record. The outgoing
+    // While Suspense holds a page back, RouterView registers the previous one on its record
+    if (mounted instanceof Node) {
+      if (mounted === left?.page && component !== left.component)
+        return { component, page: undefined, roots: [] }
+      return { component, page: mounted, roots: mounted instanceof Element ? [mounted] : [] }
+    }
+    root = mounted?.$.root ?? root
+    // SAFETY: Vue sets `suspense` on every instance but leaves it out of the public type.
+    if (mounted && isHolding((mounted.$ as unknown as VNode).suspense))
+      mounted = undefined
+    // Nuxt can remount a keyed page on the same record. The outgoing
     // RouterView unmount hook can clear the new instance after it mounted.
     if (!mounted && leaf) {
       const parent = records.slice(0, -1).reverse().find(record => record.instances.default)?.instances.default
-      if (parent && !(parent instanceof Node))
-        mounted = findView(parent.$.subTree, leaf.components?.default)
+      const tree = parent && !(parent instanceof Node) ? parent.$.subTree : root?.subTree
+      mounted = tree && findView(tree, component)
     }
-    if (mounted instanceof Node)
-      return { page: mounted, roots: mounted instanceof Element ? [mounted] : [] }
     const page: Node | undefined = mounted?.$el
-    return { page, roots: elementsOf(mounted) }
+    return page?.isConnected ? { component, page, roots: elementsOf(mounted) } : { component, page: undefined, roots: [] }
   }
 
   let previous: Element[] = []
@@ -98,9 +110,11 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       return
     let found = findContainers(containers)
     if (!named) {
-      const { page, roots } = scope()
-      if (page)
+      const { component, page, roots } = scope()
+      if (page) {
+        left = { page, component }
         found = found.filter(({ id, element }) => id === WINDOW || belongsToPage(element, page, roots))
+      }
       // During hydration the page may not have mounted yet.
       const automatic = findPageContainers(page, page ? roots : [document.body])
       found.push(...automatic)
@@ -153,10 +167,13 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       // Suspense may still be displaying the previous view after nextTick.
       if (!named && !scope().page && to.matched.length) {
         await new Promise<void>((resolve) => {
-          const observer = new MutationObserver(() => {
+          const observer = new MutationObserver(check)
+          async function check() {
+            // RouterView registers a page after inserting it
+            await nextTick()
             if (scope().page)
               finish()
-          })
+          }
           function finish() {
             observer.disconnect()
             signal.removeEventListener('abort', finish)
@@ -164,6 +181,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
           }
           signal.addEventListener('abort', finish)
           observer.observe(document.body, { childList: true, subtree: true })
+          check()
         })
         if (signal.aborted)
           return
@@ -291,6 +309,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
 function findView(node: VNode, type: unknown): ComponentPublicInstance | undefined {
   if (node.type === type && node.component?.proxy && node.el?.isConnected)
     return node.component.proxy
+  if (isHolding(node.suspense))
+    return
   const branch = node.component?.subTree ?? node.suspense?.activeBranch
   if (branch)
     return findView(branch, type)
@@ -301,6 +321,11 @@ function findView(node: VNode, type: unknown): ComponentPublicInstance | undefin
         return view
     }
   }
+}
+
+/** Whether Suspense still shows a page while the next one loads off screen. Hydration loads it in place. */
+function isHolding(suspense: VNode['suspense'] | undefined): boolean {
+  return !!suspense?.pendingBranch && !suspense.pendingBranch.el?.isConnected
 }
 
 /** The root elements a component renders: a page can have several. */

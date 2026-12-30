@@ -25,5 +25,6 @@ export const routes: FixtureRoute[] = [
   { path: '/keep-function', page: 'KeepFunction', meta: { scrollToTop: () => false } },
   { path: '/blocked', page: 'Other', meta: { blocked: true } },
   { path: '/redirect', redirect: '/other' },
+  { path: '/product/:id', page: 'Item' },
   { path: '/items', page: 'Items', meta: { scrollKey: 'items' }, children: [{ path: ':id', page: 'Item' }] },
 ]
