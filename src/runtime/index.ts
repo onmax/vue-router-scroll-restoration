@@ -104,12 +104,12 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   }
 
   let initialPage = true
-  let finishWait: (() => void) | undefined
+  let pendingNamed: { moved: Set<string>, snapshot: ScrollSnapshot | undefined, finish: () => void } | undefined
   let previous: Element[] = []
   let preservePending: ((captured: ScrollSnapshot) => void) | undefined
   let stopWatching: (() => void) | undefined
   const capture = () => {
-    if (currentKey === undefined || finishWait)
+    if (currentKey === undefined || (pendingNamed && !pendingNamed.moved.size))
       return
     let found = findContainers(containers)
     if (!named) {
@@ -127,6 +127,12 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       previous = found.map(container => container.element)
     }
     const captured = captureScroll(found)
+    if (pendingNamed) {
+      for (const [id, position] of Object.entries(pendingNamed.snapshot ?? {})) {
+        if (!pendingNamed.moved.has(id))
+          captured[id] = position
+      }
+    }
     preservePending?.(captured)
     store.set(currentKey, captured)
   }
@@ -151,7 +157,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     if (unchanged)
       return
     initialPage = first
-    finishWait?.()
+    pendingNamed?.finish()
     const scrollToTop = to.meta.scrollToTop
     // SAFETY: Both currentRoute and successful afterEach navigations have resolved lazy route components.
     if ((typeof scrollToTop === 'function' ? scrollToTop(to as RouteLocationNormalizedLoaded, from) : scrollToTop) === false)
@@ -176,26 +182,30 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     // also while waiting for the page, which in Nuxt can take a while
     abortOnInput(controller)
     function endWait() {
-      if (finishWait === endWait) {
+      if (pendingNamed?.finish === endWait) {
         window.removeEventListener('scroll', moved, true)
-        finishWait = undefined
+        pendingNamed = undefined
       }
     }
     function moved(event: Event) {
-      if (!controller.signal.aborted)
+      if (!controller.signal.aborted || !pendingNamed)
         return
       const target = event.target === document ? document.scrollingElement : event.target
-      if (findContainers(containers).some(({ element }) => element === target))
-        endWait()
+      for (const { id, element } of findContainers(containers)) {
+        if (element === target)
+          pendingNamed.moved.add(id)
+      }
     }
     if (named) {
       // After input cancels restoration, only a tracked scroll makes the position the reader's own.
-      finishWait = endWait
+      pendingNamed = { moved: new Set(), snapshot, finish: endWait }
       window.addEventListener('scroll', moved, { capture: true, passive: true })
     }
     ready(to, from).then(async () => {
-      endWait()
       const { signal } = controller
+      // A cancelled restore never applied its snapshot, even after readiness.
+      if (!signal.aborted || !snapshot)
+        endWait()
       if (signal.aborted)
         return
       // Suspense may still be displaying the previous view after nextTick.

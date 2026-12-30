@@ -406,7 +406,7 @@ test('6. user input cancels a pending restore', async ({ page }) => {
 })
 
 test('6. scrolling an unrelated sidebar preserves a pending named restore', async ({ page }, info) => {
-  test.skip(!info.project.name.startsWith('vue-') || info.project.name.includes('-zero'), 'Uses the delayed ready hook for named containers.')
+  test.skip(!/^vue-(?:chromium|webkit)$/.test(info.project.name), 'Uses the delayed ready hook for named containers.')
   await open(page, '/long?slow-ready', 'Long')
   await scrollTo(page, 800)
   await navigate(page, 'other', 'Other')
@@ -420,9 +420,28 @@ test('6. scrolling an unrelated sidebar preserves a pending named restore', asyn
     sidebar.addEventListener('scroll', () => resolve(), { once: true })
     sidebar.scrollTop = 40
   }))
+  // Let the cancelled ready hook resolve before leaving.
+  await page.waitForTimeout(1100)
   await goForwardTo(page, 'Other')
   await goBackTo(page, 'Long')
   await expectTop(page, 800)
+})
+
+test('6. scrolling one container keeps the pending position of another', async ({ page }, info) => {
+  test.skip(!/^vue-(?:chromium|webkit)$/.test(info.project.name), 'Uses the delayed ready hook for named containers.')
+  await open(page, '/inner?slow-ready', 'Inner')
+  await scrollTo(page, 400)
+  await page.getByTestId('inner').evaluate(el => el.scrollTop = 700)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Inner')
+  await expectTop(page, 0)
+  await page.keyboard.press('Shift')
+  await scrollTo(page, 200)
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Inner')
+  await expectTop(page, 200)
+  await expect.poll(() => page.getByTestId('inner').evaluate(el => el.scrollTop)).toBe(700)
 })
 
 test('6. a scroll before the page is ready is kept when you leave', async ({ page }) => {
