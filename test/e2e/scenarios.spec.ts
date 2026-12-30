@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import type { App } from 'vue'
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 
@@ -426,17 +427,6 @@ test('6. cancelling readiness without scrolling keeps the saved position', async
   await expectTop(page, 800)
 })
 
-test('6. input during settling preserves an untouched clamped container', async ({ page }, info) => {
-  test.skip(info.project.name.includes('-zero'), 'Named containers protect unresolved positions.')
-  await beginLateRestore(page)
-  await expect(page.getByTestId('late-count')).toHaveText('40')
-  await page.keyboard.press('Shift')
-  await goForwardTo(page, 'Other')
-  await goBackTo(page, 'Late')
-  await lateContentArrived(page)
-  await expectTop(page, 3500)
-})
-
 test('6. scrolling an unrelated sidebar preserves a pending named restore', async ({ page }, info) => {
   test.skip(!/^vue-(?:chromium|webkit)$/.test(info.project.name), 'Uses the delayed ready hook for named containers.')
   await open(page, '/long?slow-ready', 'Long')
@@ -722,6 +712,16 @@ test('8. Back twice before readiness restores the selected query entry', async (
   await goBackTo(page, 'Filters: b')
   await goBackTo(page, 'Filters: a')
   await expectTop(page, 800)
+})
+
+test('8. a query the app adds while content loads leaves the restore running', async ({ page }) => {
+  await beginLateRestore(page)
+  await page.evaluate(async () => {
+    const root: Element & { __vue_app__?: App } = document.querySelector('#app, #__nuxt')!
+    await root.__vue_app__!.config.globalProperties.$router.push('/late?sort=name')
+  })
+  await lateContentArrived(page)
+  await expectTop(page, 3500)
 })
 
 test('8. query traversal during settling keeps the selected snapshot', async ({ page }) => {
