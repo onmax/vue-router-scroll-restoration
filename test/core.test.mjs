@@ -109,6 +109,67 @@ test('restoreScroll keeps settling when a horizontal container grows in scrollWi
   }
 })
 
+test('aborting restoreScroll leaves no timer, listener or observer behind', () => {
+  const timers = new Set()
+  const listeners = []
+  let observers = 0
+  class FakeObserver {
+    observe() { observers++ }
+    disconnect() { observers = 0 }
+  }
+  class FakeElement {
+    scrollLeft = 0
+    scrollTop = 0
+    scrollWidth = 400
+    clientWidth = 400
+    scrollHeight = 900
+    clientHeight = 500
+    style = { overflowAnchor: '' }
+    children = []
+
+    scrollTo({ top }) {
+      this.scrollTop = Math.min(top, this.scrollHeight - this.clientHeight)
+    }
+
+    addEventListener(_type, _listener, { signal }) {
+      listeners.push(signal)
+    }
+  }
+  const fakes = {
+    document: { scrollingElement: null, getElementById: () => null },
+    window: { addEventListener: (_type, _listener, { signal }) => listeners.push(signal) },
+    HTMLElement: FakeElement,
+    ResizeObserver: FakeObserver,
+    MutationObserver: FakeObserver,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    setTimeout: () => {
+      const timer = {}
+      timers.add(timer)
+      return timer
+    },
+    clearTimeout: timer => timers.delete(timer),
+  }
+  const previous = Object.fromEntries(Object.keys(fakes).map(name => [name, globalThis[name]]))
+
+  try {
+    Object.assign(globalThis, fakes)
+    const controller = new AbortController()
+    restoreScroll([{ id: 'list', element: new FakeElement() }], { list: { left: 0, top: 800 } }, '', { signal: controller.signal })
+    assert.equal(timers.size, 1)
+    assert.ok(listeners.some(signal => !signal.aborted))
+    assert.ok(observers > 0)
+
+    controller.abort()
+    assert.equal(timers.size, 0)
+    assert.ok(listeners.every(signal => signal.aborted))
+    assert.equal(observers, 0)
+  }
+  finally {
+    Object.assign(globalThis, previous)
+  }
+})
+
 test('findContainers works without a global process and still warns in dev when a selector matches multiple elements', () => {
   const first = { id: 'first' }
   const second = { id: 'second' }
