@@ -292,6 +292,72 @@ test('5. async page restores after Suspense renders', async ({ page }) => {
   await expectTop(page, 1700)
 })
 
+test('5. the page being left stays put until an async page renders', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('-zero'), 'With named containers, `ready` decides when the page is on screen.')
+  await open(page, '/async', 'Async')
+  await scrollTo(page, 800)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Async')
+  await expectTop(page, 800)
+  const moved = await page.evaluate(() => window.scenarioScrollTrace.filter(({ path, title, top }) => path === '/async' && title === 'Other' && top))
+  expect(moved).toEqual([])
+})
+
+for (const [name, path, text, link] of [
+  ['the same component', '/keyed/1', 'Async', '/keyed/2'],
+  ['a function component', '/functional', 'Functional', 'nav-async'],
+] as const) {
+  test(`5. ${name} stays put until an async page replaces it`, async ({ page }, info) => {
+    test.skip(!info.project.name.startsWith('vue-zero'), 'Named containers restore without waiting for the page.')
+    await open(page, path, text)
+    await scrollTo(page, 800)
+    const tops = await page.evaluate(link => new Promise((resolve) => {
+      const heading = document.querySelector('[data-testid="title"]')!
+      const seen = new Set<number>()
+      const sample = () => {
+        if (!heading.isConnected)
+          return resolve([...seen])
+        seen.add(document.querySelector('[data-scroll-root]')!.scrollTop)
+        requestAnimationFrame(sample)
+      }
+      sample()
+      document.querySelector<HTMLElement>(`[data-testid="${link}"]`)!.click()
+    }), link)
+    expect(tops).toEqual([800])
+    await expectTop(page, 0)
+  })
+}
+
+test('5. Forward to an interrupted async page starts at the top', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-'), 'Exercise RouterView with automatic containers and a custom ready hook.')
+  await open(page, '/long?wait-for-async', 'Long')
+  await scrollTo(page, 800)
+  // The next push reuses the history position of Other.
+  await navigate(page, 'other', 'Other')
+  await scrollTo(page, 1200)
+  await goBackTo(page, 'Long')
+  await expectTop(page, 800)
+  await page.getByTestId('nav-async').evaluate((el: HTMLElement) => el.click())
+  await page.waitForURL('**/async')
+  await page.getByTestId('replace-query').dispatchEvent('click')
+  await page.waitForURL('**/async?filter=1')
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await expect(page.locator(title)).toHaveText('Long')
+  await expectTop(page, 800)
+  if (!info.project.name.includes('-zero')) {
+    // The shared layout still belongs to Long while Async is loading.
+    await page.keyboard.press('Shift')
+    await scrollTo(page, 500)
+    await expect(page.locator(title)).toHaveText('Long')
+  }
+  await goBackTo(page, 'Long')
+  await page.waitForURL('**/long?wait-for-async')
+  await expectTop(page, 800)
+  await goForwardTo(page, 'Async')
+  await expectTop(page, 0)
+})
+
 test('5. leaving an async page while it hydrates keeps its position', async ({ page }, info) => {
   test.skip(info.project.name.startsWith('vue-'), 'The Vite playground renders nothing before it mounts.')
   // The page awaits 400 ms in setup: stretched, it is still hydrating when the link is clicked
@@ -345,6 +411,84 @@ test('6. user input cancels a pending restore', async ({ page }) => {
       }).toBeLessThanOrEqual(1)
     })
   }
+})
+
+test('6. cancelling readiness without scrolling keeps the saved position', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-'), 'Uses the delayed ready hook.')
+  await open(page, '/long?slow-ready', 'Long')
+  await scrollTo(page, 800)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Long')
+  await page.keyboard.press('Shift')
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Long')
+  await expectTop(page, 800)
+})
+
+test('6. input during settling preserves an untouched clamped container', async ({ page }, info) => {
+  test.skip(info.project.name.includes('-zero'), 'Named containers protect unresolved positions.')
+  await beginLateRestore(page)
+  await expect(page.getByTestId('late-count')).toHaveText('40')
+  await page.keyboard.press('Shift')
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Late')
+  await lateContentArrived(page)
+  await expectTop(page, 3500)
+})
+
+test('6. scrolling an unrelated sidebar preserves a pending named restore', async ({ page }, info) => {
+  test.skip(!/^vue-(?:chromium|webkit)$/.test(info.project.name), 'Uses the delayed ready hook for named containers.')
+  await open(page, '/long?slow-ready', 'Long')
+  await scrollTo(page, 800)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Long')
+  await page.keyboard.press('Shift')
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    const sidebar = document.body.appendChild(document.createElement('aside'))
+    sidebar.style.cssText = 'position:fixed;width:20px;height:20px;overflow:auto'
+    sidebar.appendChild(document.createElement('div')).style.height = '100px'
+    sidebar.addEventListener('scroll', () => resolve(), { once: true })
+    sidebar.scrollTop = 40
+  }))
+  // Let the cancelled ready hook resolve before leaving.
+  await page.waitForTimeout(1100)
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Long')
+  await expectTop(page, 800)
+})
+
+test('6. scrolling one container keeps the pending position of another', async ({ page }, info) => {
+  test.skip(!/^vue-(?:chromium|webkit)$/.test(info.project.name), 'Uses the delayed ready hook for named containers.')
+  await open(page, '/inner?slow-ready', 'Inner')
+  await scrollTo(page, 400)
+  await page.getByTestId('inner').evaluate(el => el.scrollTop = 700)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Inner')
+  await expectTop(page, 0)
+  await page.keyboard.press('Shift')
+  await scrollTo(page, 200)
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Inner')
+  await expectTop(page, 200)
+  await expect.poll(() => page.getByTestId('inner').evaluate(el => el.scrollTop)).toBe(700)
+})
+
+test('6. a scroll before the page is ready is kept when you leave', async ({ page }) => {
+  await open(page, '/long?slow-ready', 'Long')
+  await scrollTo(page, 3000)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await page.goBack()
+  await expect(page.locator(title)).toHaveText('Long')
+  await page.keyboard.press('Shift')
+  await scrollTo(page, 700)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Long')
+  await expectTop(page, 700)
 })
 
 test('6. a scroll by the app during a restore keeps its position as content grows', async ({ page }) => {
@@ -566,6 +710,36 @@ test('8. query-only filter changes keep position', async ({ page }) => {
   await expectTop(page, saved)
 })
 
+test('8. Back twice before readiness restores the selected query entry', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-'), 'Uses the delayed ready hook.')
+  await open(page, '/filters?status=a&slow-ready', 'Filters: a')
+  await scrollTo(page, 800)
+  await page.getByTestId('filter-b').dispatchEvent('click')
+  await expect(page.locator(title)).toHaveText('Filters: b')
+  await scrollTo(page, 1200)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Filters: b')
+  await goBackTo(page, 'Filters: a')
+  await expectTop(page, 800)
+})
+
+test('8. query traversal during settling keeps the selected snapshot', async ({ page }) => {
+  await open(page, '/filters?status=a', 'Filters: a')
+  await scrollTo(page, 800)
+  await page.getByTestId('filter-b').dispatchEvent('click')
+  await expect(page.locator(title)).toHaveText('Filters: b')
+  await scrollTo(page, 1200)
+  await navigate(page, 'other', 'Other')
+  await goBackTo(page, 'Filters: b')
+  await expectTop(page, 1200)
+  await goBackTo(page, 'Filters: a')
+  await expectTop(page, 1200)
+  await navigate(page, 'other', 'Other')
+  await goBackTo(page, 'Filters: a')
+  await expectTop(page, 800)
+})
+
 test('8. the entry a query change leaves keeps its own position', async ({ page }) => {
   await open(page, '/filters?status=a', 'Filters: a')
   await page.getByTestId('filter-b').scrollIntoViewIfNeeded()
@@ -741,6 +915,15 @@ test('12. a fresh load after Back starts at the top', async ({ page }) => {
   await expectTop(page, 0)
 })
 
+test('12. reload restores in an app that mounts once the router is ready', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-'), 'Nuxt mounts the app itself.')
+  await open(page, '/long?mount-when-ready', 'Long')
+  await scrollTo(page, 800)
+  await page.reload()
+  await expect(page.locator(title)).toHaveText('Long')
+  await expectTop(page, 800)
+})
+
 test('13. per-route false and function policies keep position', async ({ page }) => {
   await open(page, '/long', 'Long')
   await scrollTo(page, 1200)
@@ -809,6 +992,17 @@ test('17. Back to a page with a transition from a page without one restores', as
   await navigate(page, 'other', 'Other')
   await goBackTo(page, 'Fade')
   await expectTop(page, 1500)
+})
+
+test('17. Back restores when the old page leaves before the new one mounts', async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith('vue-zero'), 'Named containers restore without waiting for the page.')
+  await open(page, '/swap/long', 'Long')
+  await scrollTo(page, 800)
+  await page.getByTestId('/swap/other').evaluate((el: HTMLElement) => el.click())
+  await expect(page.locator(title)).toHaveText('Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Long')
+  await expectTop(page, 800)
 })
 
 test('16. SSR renders HTML and navigates without hydration warnings', async ({ page, request }, info) => {
@@ -926,6 +1120,17 @@ test('18. a parent route sidebar stays put between child pages', async ({ page }
   await goBackTo(page, 'Item 1')
   await expectTop(page, 0)
   expect(await sidebar.evaluate(el => el.scrollTop)).toBe(40)
+})
+
+test('18. Back between two pages of the same route restores', async ({ page }) => {
+  await open(page, '/product/1', 'Item 1')
+  await scrollTo(page, 800)
+  // A real click would first scroll the link into view
+  await page.getByTestId('next-item').evaluate((el: HTMLElement) => el.click())
+  await expect(page.locator(title)).toHaveText('Item 2')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Item 1')
+  await expectTop(page, 800)
 })
 
 test('18. a new marked panel keeps its initial position on push', async ({ page }, info) => {

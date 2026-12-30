@@ -329,7 +329,7 @@ export interface ScrollStore {
 }
 
 /** Snapshots by key, in memory, oldest first, keeping at most `limit`. */
-export function createScrollStore(storageKey: string, limit = 100): ScrollStore {
+export function createScrollStore(storageKey: string, limit = 100): ScrollStore & { delete: (key: string | number) => boolean } {
   let snapshots: Map<string | number, ScrollSnapshot>
   try {
     // anything that isn't a list of [key, snapshot] pairs throws here
@@ -340,6 +340,7 @@ export function createScrollStore(storageKey: string, limit = 100): ScrollStore 
   }
   return {
     get: key => snapshots.get(key),
+    delete: key => snapshots.delete(key),
     set(key, snapshot) {
       snapshots.delete(key)
       snapshots.set(key, snapshot)
