@@ -47,7 +47,7 @@ declare module 'vue-router' {
 /**
  * Saves the scroll position of every container when you leave a page and restores it when you
  * come back with Back, Forward or a reload. Other navigations start at the top, or at the hash.
- * Navigations that change only the query keep the position, and so do routes whose meta has
+ * Links that change only the query keep the position, and so do routes whose meta has
  * `scrollToTop: false` (or a function returning `false`), as in Nuxt.
  *
  * Replaces the router's `scrollBehavior`. Call it before or after the first navigation.
@@ -69,7 +69,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
 
   // Prefixed keys keep snapshots readable across application updates.
   let currentKey: string | undefined
-  let traversing = false
+  let popped: unknown
   let restoring: AbortController | undefined
   let root: ComponentInternalInstance | undefined
   // a function component has no instance to recognise it by
@@ -103,7 +103,6 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     return page?.isConnected ? { component, page, roots: elementsOf(mounted) } : { component, page: undefined, roots: [] }
   }
 
-  let waiting = false
   let initialPage = true
   let pendingCapture: { moved: Set<string>, snapshot: ScrollSnapshot | undefined, finish: () => void } | undefined
   let previous: Element[] = []
@@ -150,23 +149,22 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     const shared = typeof scrollKey === 'function' ? scrollKey(to) : scrollKey
     const previousKey = currentKey
     currentKey = shared ? `key:${shared}` : `entry:${entry()}`
-    const unchanged = samePlace(to, from)
-    if (unchanged && currentKey === previousKey)
+    const stays = samePlace(to, from)
+    if (stays && currentKey === previousKey)
       return
     // An interrupted push may never capture a replacement for a pruned entry.
     if (!shared && !traverse && !reload)
       store.delete(currentKey)
 
-    const keepVisible = unchanged && (!waiting || restoring?.signal.aborted)
-    if (unchanged) {
-      if (!traverse && !keepVisible)
-        return
-      restoring?.abort()
-      stopWatching?.()
-      preservePending = undefined
-      waiting = false
-    }
+    // A link leaves a restore that is still running to finish on the same page
+    const keepVisible = stays && !traverse
+    if (keepVisible && !restoring?.signal.aborted)
+      return
     initialPage = first
+    // Not before: a navigation that is refused or overtaken leaves the reader on this page
+    restoring?.abort()
+    stopWatching?.()
+    preservePending = undefined
     pendingCapture?.finish()
     const scrollToTop = to.meta.scrollToTop
     // SAFETY: Both currentRoute and successful afterEach navigations have resolved lazy route components.
@@ -176,7 +174,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     // a new entry has nothing saved; a replaced one holds the page it replaced
     const snapshot = currentKey.startsWith('key:') || traverse || reload ? store.get(currentKey) : undefined
     // the browser already shows a freshly loaded page at the top
-    if (first && !snapshot && !to.hash)
+    if (!snapshot && (stays || (first && !to.hash)))
       return
 
     const controller = restoring = new AbortController()
@@ -212,15 +210,11 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       pendingCapture = { moved: new Set(), snapshot, finish: endWait }
       window.addEventListener('scroll', moved, { capture: true, passive: true })
     }
-    // A query traversal after readiness keeps the view still, but the
-    // selected entry owns its saved offsets until the reader scrolls.
+    // A query link keeps the view still, but a shared position stays saved until the reader scrolls.
     if (keepVisible) {
       controller.abort()
-      if (!snapshot)
-        endWait()
       return
     }
-    waiting = true
     ready(to, from).then(async () => {
       const { signal } = controller
       // A cancelled restore never applied its snapshot, even after readiness.
@@ -251,7 +245,6 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
           return
       }
       endWait()
-      waiting = false
       preservePending = undefined
       const found = findContainers(containers)
       const restore = (targets: typeof found) => {
@@ -393,26 +386,20 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     })
   }
 
-  routerHistory.listen((_to, _from, info) => traversing = info.type === 'pop')
+  // A push or replace writes a new state, so this one stays only while Back or Forward has the last word
+  routerHistory.listen(() => popped = routerHistory.state)
   // the old page is still on screen
   router.beforeEach((to, from) => {
     capture()
-    if (!samePlace(to, from)) {
-      if (named) {
-        const { page, component } = scope()
-        if (page)
-          left = { page, component }
-      }
-      restoring?.abort()
-      stopWatching?.()
-      preservePending = undefined
+    if (named && !samePlace(to, from)) {
+      const { page, component } = scope()
+      if (page)
+        left = { page, component }
     }
   })
   router.afterEach((to, from, failure) => {
-    const traverse = traversing
-    traversing = false
     if (!failure)
-      navigated(to, from, traverse)
+      navigated(to, from, popped === routerHistory.state)
   })
   if (router.currentRoute.value !== START_LOCATION)
     navigated(router.currentRoute.value, START_LOCATION, false)
@@ -464,7 +451,7 @@ function elementsOf(component: ComponentPublicInstance | null | undefined): Elem
   return elements
 }
 
-/** Query-only changes, and the forced replace Nuxt makes after hydration, keep the position. */
+/** Links that change only the query, and the forced replace Nuxt makes after hydration, keep the position. */
 function samePlace(to: RouteLocationNormalized, from: RouteLocationNormalized) {
   return from !== START_LOCATION && to.path === from.path && to.hash === from.hash
 }

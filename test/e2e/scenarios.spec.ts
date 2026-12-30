@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import type { App } from 'vue'
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 
@@ -724,7 +725,17 @@ test('8. Back twice before readiness restores the selected query entry', async (
   await expectTop(page, 800)
 })
 
-test('8. query traversal during settling keeps the selected snapshot', async ({ page }) => {
+test('8. a query the app adds while content loads leaves the restore running', async ({ page }) => {
+  await beginLateRestore(page)
+  await page.evaluate(async () => {
+    const root: Element & { __vue_app__?: App } = document.querySelector('#app, #__nuxt')!
+    await root.__vue_app__!.config.globalProperties.$router.push('/late?sort=name')
+  })
+  await lateContentArrived(page)
+  await expectTop(page, 3500)
+})
+
+test('8. query traversal during settling restores the selected snapshot', async ({ page }) => {
   await open(page, '/filters?status=a', 'Filters: a')
   await scrollTo(page, 800)
   await page.getByTestId('filter-b').dispatchEvent('click')
@@ -734,7 +745,7 @@ test('8. query traversal during settling keeps the selected snapshot', async ({ 
   await goBackTo(page, 'Filters: b')
   await expectTop(page, 1200)
   await goBackTo(page, 'Filters: a')
-  await expectTop(page, 1200)
+  await expectTop(page, 800)
   await navigate(page, 'other', 'Other')
   await goBackTo(page, 'Filters: a')
   await expectTop(page, 800)
@@ -750,6 +761,19 @@ test('8. the entry a query change leaves keeps its own position', async ({ page 
   await page.evaluate(() => history.go(-2))
   await expect(page.locator(title)).toHaveText('Filters: a')
   await expectTop(page, saved)
+})
+
+test('8. Back and Forward over a query-only change restore each position', async ({ page }) => {
+  await open(page, '/filters?status=a', 'Filters: a')
+  await page.getByTestId('filter-b').scrollIntoViewIfNeeded()
+  const saved = await page.locator(root).evaluate(el => el.scrollTop)
+  await page.getByTestId('filter-b').click()
+  await expect(page.locator(title)).toHaveText('Filters: b')
+  await scrollTo(page, saved + 500)
+  await goBackTo(page, 'Filters: a')
+  await expectTop(page, saved)
+  await goForwardTo(page, 'Filters: b')
+  await expectTop(page, saved + 500)
 })
 
 test('9. hash scrolling respects the container and scroll-margin-top', async ({ page }) => {
