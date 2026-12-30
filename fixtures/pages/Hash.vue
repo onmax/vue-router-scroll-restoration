@@ -1,3 +1,12 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+
+// With `?late` the sections arrive after the page shows
+const shown = ref(!('late' in useRoute().query))
+onMounted(() => setTimeout(() => shown.value = true, 1000))
+</script>
+
 <template>
   <div>
     <h1 data-testid="title">
@@ -10,7 +19,7 @@
       Encoded
     </RouterLink>
     <section
-      v-for="index in 10"
+      v-for="index in shown ? 10 : 0"
       :id="`section-${index}`"
       :key="index"
       :data-testid="`section-${index}`"

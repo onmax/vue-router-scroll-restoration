@@ -133,7 +133,8 @@ export interface RestoreScrollOptions {
 /**
  * Scrolls each container to its position in `snapshot`, or to the top when it has none.
  * With a `hash`, decoded as in a Vue Router route, the target element is scrolled into view instead,
- * and the containers that hold it are left to `scrollIntoView`.
+ * and the containers that hold it are left to `scrollIntoView`. A target that is added later is waited
+ * for as long as `settle` allows, until something scrolls or takes the focus.
  */
 export function restoreScroll(
   containers: readonly ScrollContainer[],
@@ -147,6 +148,97 @@ export function restoreScroll(
 // A late binding can share a scroller with an already settling selector.
 const anchoring = new WeakMap<HTMLElement, { previous: string, count: number }>()
 
+/** Keeps the browser from following content that loads above, until `signal` aborts. */
+function stopAnchoring(elements: Iterable<Element>, signal: AbortSignal) {
+  for (const element of new Set(elements)) {
+    if (!(element instanceof HTMLElement))
+      continue
+    const state = anchoring.get(element) ?? { previous: element.style.overflowAnchor, count: 0 }
+    state.count++
+    anchoring.set(element, state)
+    element.style.overflowAnchor = 'none'
+    signal.addEventListener('abort', () => {
+      state.count--
+      if (!state.count) {
+        anchoring.delete(element)
+        element.style.overflowAnchor = state.previous
+      }
+    })
+  }
+}
+
+export interface Moves {
+  signal: AbortSignal
+  stop: () => void
+  /** Stops when an element isn't where it was, before its scroll event tells. */
+  check: () => void
+  /** Takes the place these elements have now as where they were. */
+  accept: (containers: readonly ScrollContainer[]) => void
+}
+
+/** Its signal aborts at the first input, focus move or scroll, by the reader or by the app. */
+export function followMoves(signal?: AbortSignal): Moves {
+  const moves = new AbortController()
+  const stop = () => moves.abort()
+  signal?.addEventListener('abort', stop, { signal: moves.signal })
+  abortOnInput(moves)
+  // Where each scroller was. One that isn't here was at its start.
+  const places = new Map<Element, ScrollPosition>()
+  const record = (element: Element) => places.set(element, { left: element.scrollLeft, top: element.scrollTop })
+  const scrolled = () => [...document.querySelectorAll('*')].filter(element => element.scrollTop || element.scrollLeft)
+  scrolled().forEach(record)
+  // The browser's own adjustment while the page is replaced would look like a scroll
+  stopAnchoring(places.keys(), moves.signal)
+  const compare = (element: Element) => {
+    if (unmoved(element, places.get(element) ?? { left: 0, top: 0 }))
+      record(element)
+    else
+      stop()
+  }
+  const compareKnown = () => [...places.keys()].filter(element => element.isConnected).forEach(compare)
+  const observer = new MutationObserver(compareKnown)
+  observer.observe(document, { childList: true, subtree: true })
+  moves.signal.addEventListener('abort', () => observer.disconnect())
+  window.addEventListener('focusin', stop, { capture: true, signal: moves.signal })
+  window.addEventListener('scroll', ({ target }) => {
+    const element = target === document ? document.scrollingElement : target
+    if (element instanceof Element)
+      compare(element)
+  }, { capture: true, passive: true, signal: moves.signal })
+  return {
+    signal: moves.signal,
+    stop,
+    check() {
+      compareKnown()
+      scrolled().forEach(compare)
+    },
+    accept: containers => containers.forEach(({ element }) => record(element)),
+  }
+}
+
+/** Scrolls to a section once it is added to the page, unless something moved before. */
+function awaitSection(id: string, settle: number, moves: Moves, written: readonly ScrollContainer[]) {
+  if (moves.signal.aborted)
+    return
+  moves.accept(written)
+  const observer = new MutationObserver((records) => {
+    const target = document.getElementById(id)
+    // An element that was there and gets the id later isn't the section arriving
+    if (!target || !records.some(({ addedNodes }) => [...addedNodes].some(node => node.contains(target))))
+      return
+    moves.check()
+    if (!moves.signal.aborted)
+      target.scrollIntoView({ block: 'start' })
+    moves.stop()
+  })
+  observer.observe(document.body, { childList: true, subtree: true })
+  const timer = setTimeout(moves.stop, settle)
+  moves.signal.addEventListener('abort', () => {
+    observer.disconnect()
+    clearTimeout(timer)
+  })
+}
+
 export type PreservePending = (captured: ScrollSnapshot, bindings: readonly ScrollContainer[]) => void
 
 /**
@@ -159,10 +251,11 @@ export function restoreTracked(
   containers: readonly ScrollContainer[],
   snapshot: ScrollSnapshot | undefined,
   hash: string,
-  { signal, settle = 3000, until }: RestoreScrollOptions & { until?: AbortSignal },
+  { signal, settle = 3000, until, moves }: RestoreScrollOptions & { until?: AbortSignal, moves?: Moves },
   onPending?: (preserve: PreservePending | undefined) => void,
 ): () => boolean {
   const target = hash ? document.getElementById(hash.slice(1)) : null
+  moves?.check()
   const targets = containers
     .filter(({ element }) => !target || !element.contains(target))
     .map(({ id, element }) => {
@@ -195,16 +288,15 @@ export function restoreTracked(
     const horizontal = canRetry(element.scrollLeft, position.left, applied.left, element.scrollWidth - element.clientWidth)
     return vertical && horizontal
   }
-  // After input a smaller scroll range can still force the last write toward zero.
-  // Compare against that write, not the desired position the reader may now scroll to.
-  const clamped = (offset: number, previous: number, limit: number) =>
-    Math.abs(offset - previous) < 1 || (short(offset, previous) && Math.abs(offset) >= limit - 1)
-  const forcedClamp = ({ element, applied }: typeof targets[number]) =>
-    clamped(element.scrollTop, applied.top, element.scrollHeight - element.clientHeight)
-    && clamped(element.scrollLeft, applied.left, element.scrollWidth - element.clientWidth)
   let active = false
+  // After input, compare with the last write, not the desired position the reader may now scroll to.
   const owns = (item: typeof targets[number]) =>
-    !item.released && (reached(item.element, item.applied) || (active ? layoutClamp(item) : until && !until.aborted && forcedClamp(item)))
+    !item.released && (reached(item.element, item.applied) || (active ? layoutClamp(item) : until && !until.aborted && unmoved(item.element, item.applied)))
+  // A saved position wins over a section that isn't there yet
+  if (hash && !target && !settling.length && settle !== false && !signal?.aborted)
+    awaitSection(hash.slice(1), settle, moves ?? followMoves(signal), containers)
+  else
+    moves?.stop()
   if (settle === false || signal?.aborted || !settling.length)
     return () => targets.every(owns)
 
@@ -231,21 +323,7 @@ export function restoreTracked(
   }
   // Content that loads above a restored position can move it without changing the height. The
   // browser's scroll anchoring would follow that content, so it stays off while the restore settles.
-  for (const element of new Set(settling.map(({ element }) => element))) {
-    if (!(element instanceof HTMLElement))
-      continue
-    const state = anchoring.get(element) ?? { previous: element.style.overflowAnchor, count: 0 }
-    state.count++
-    anchoring.set(element, state)
-    element.style.overflowAnchor = 'none'
-    restore.signal.addEventListener('abort', () => {
-      state.count--
-      if (!state.count) {
-        anchoring.delete(element)
-        element.style.overflowAnchor = state.previous
-      }
-    })
-  }
+  stopAnchoring(settling.map(({ element }) => element), restore.signal)
 
   let pending: number | undefined
   const check = () => {
@@ -397,4 +475,12 @@ function reached(element: Element, { left, top }: ScrollPosition) {
 /** Closer to the start than `position`. Right-to-left and reversed scrollers count down from 0. */
 function short(offset: number, position: number) {
   return Math.abs(offset) <= Math.abs(position) - 1
+}
+
+/** Still at `position`, or forced toward the start by a smaller scroll range. */
+function unmoved(element: Element, { left, top }: ScrollPosition) {
+  const kept = (offset: number, previous: number, limit: number) =>
+    Math.abs(offset - previous) < 1 || (short(offset, previous) && Math.abs(offset) >= limit - 1)
+  return kept(element.scrollTop, top, element.scrollHeight - element.clientHeight)
+    && kept(element.scrollLeft, left, element.scrollWidth - element.clientWidth)
 }
