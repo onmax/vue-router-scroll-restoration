@@ -231,7 +231,9 @@ export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
     if (element instanceof Element) {
       compare(element)
       // A round trip within one frame reports only the final position.
-      if (!expected.delete(element)) {
+      const queued = pendingJumps.get(element)
+      pendingJumps.delete(element)
+      if (!expected.delete(element) && !(queued && reached(element, queued))) {
         moved = true
         stop()
       }
@@ -513,9 +515,21 @@ export function createScrollStore(storageKey: string, limit = 100): ScrollStore 
   }
 }
 
+// A navigation can start between our write and its scroll event in the next frame.
+const pendingJumps = new WeakMap<Element, ScrollPosition>()
+
 /** Scrolls at once, also where CSS sets `scroll-behavior: smooth`. */
 export function jump(element: Element, position: ScrollPosition) {
+  const before = { left: element.scrollLeft, top: element.scrollTop }
   element.scrollTo({ ...position, behavior: 'instant' })
+  if (!reached(element, before)) {
+    const applied = { left: element.scrollLeft, top: element.scrollTop }
+    pendingJumps.set(element, applied)
+    globalThis.requestAnimationFrame?.(() => {
+      if (pendingJumps.get(element) === applied)
+        pendingJumps.delete(element)
+    })
+  }
 }
 
 function reached(element: Element, { left, top }: ScrollPosition) {

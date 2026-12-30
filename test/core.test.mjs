@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { captureScroll, CONTAINER_ATTRIBUTE, createScrollStore, findContainers, restoreScroll, WINDOW } from '../src/runtime/core.ts'
+import { captureScroll, CONTAINER_ATTRIBUTE, createScrollStore, findContainers, followMoves, jump, restoreScroll, WINDOW } from '../src/runtime/core.ts'
 
 test('restoreScroll keeps settling when a horizontal container grows in scrollWidth while scrollHeight stays constant', () => {
   const frames = new Map()
@@ -358,5 +358,36 @@ test('restoreScroll applies saved positions once, sends the rest to the top and 
 
     restoreScroll(containers, undefined, '')
     assert.deepEqual([holder.scrollTop, saved.scrollLeft, saved.scrollTop], [0, 0, 0])
+  })
+})
+
+test('a queued reset from the previous page does not cancel a shared position', () => {
+  class Scroller extends EventTarget {
+    scrollTop = 900
+    scrollLeft = 0
+
+    scrollTo({ top }) {
+      this.scrollTop = top
+    }
+  }
+  const root = new Scroller()
+  const fakes = {
+    Element: Scroller,
+    window: root,
+    document: { querySelectorAll: () => [root] },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: () => 1,
+  }
+  withGlobals(fakes, () => {
+    jump(root, { top: 0, left: 0 })
+    const moves = followMoves()
+    root.dispatchEvent(new Event('scroll'))
+    assert.equal(moves.moved, false)
+    // An additional round trip to zero still cancels the jump.
+    root.dispatchEvent(new Event('scroll'))
+    assert.equal(moves.moved, true)
   })
 })
