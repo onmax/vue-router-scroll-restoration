@@ -231,6 +231,11 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         const deadline = performance.now() + duration
         const bound = new Map<string, { element: Element, controller: AbortController, left: number, top: number, ownsPosition: () => boolean }>()
         const released = new Set<string>()
+        function appPositioned(element: Element) {
+          // A selector may already have applied a clamped offset before its alias appeared.
+          return (element.scrollLeft !== 0 || element.scrollTop !== 0)
+            && !Array.from(bound.values()).some(item => item.element === element && item.ownsPosition())
+        }
         function bind(matches: typeof found, remaining: number) {
           const next = new Map(matches.map(({ id, element }) => [id, element]))
           for (const [id, old] of bound) {
@@ -246,7 +251,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
           if (signal.aborted)
             return
           for (const [id, element] of next) {
-            if (named && matches !== firstMatches && !bound.has(id) && (element.scrollLeft || element.scrollTop))
+            if (named && matches !== firstMatches && !bound.has(id) && appPositioned(element))
               released.add(id)
             if (bound.has(id) || released.has(id))
               continue
@@ -265,9 +270,10 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
             const item = bound.get(id)
             const position = snapshot?.[id]
             const current = bindings.find(binding => binding.id === id)
-            if (current && current.element !== item?.element)
+            // Capture can run synchronously before the observer sees a replacement.
+            if (current && current.element !== item?.element && (!named || appPositioned(current.element)))
               continue
-            if (position && (item ? item.ownsPosition() : !captured[id]))
+            if (position && (item ? item.ownsPosition() : named || !captured[id]))
               captured[id] = position
           }
         }
