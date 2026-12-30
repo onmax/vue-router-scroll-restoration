@@ -3,7 +3,7 @@ import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } f
 import type { ComponentInternalInstance, ComponentPublicInstance, VNode } from 'vue'
 import { isVNode, nextTick } from 'vue'
 import { START_LOCATION } from 'vue-router'
-import { abortOnInput, belongsToPage, captureScroll, createScrollStore, findContainers, findPageContainers, resolvePagePaths, restoreScroll, restoreTracked, WINDOW } from './core'
+import { abortOnInput, belongsToPage, captureScroll, createScrollStore, findContainers, findPageContainers, jump, resolvePagePaths, restoreScroll, restoreTracked, WINDOW } from './core'
 
 export type { ScrollPosition, ScrollSnapshot } from './core'
 
@@ -227,7 +227,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
           old.controller.abort()
           bound.delete(id)
           if (old.element.isConnected && old.ownsPosition())
-            old.element.scrollTo({ left: old.left, top: old.top })
+            jump(old.element, { left: old.left, top: old.top })
         }
         if (signal.aborted)
           return
