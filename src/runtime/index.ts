@@ -250,6 +250,12 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         if (cancelled())
           return
       }
+      // A scroll undone in the same task is only observable at the next scroll event.
+      if (hash && moves && !document.getElementById(hash.slice(1))) {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        if (cancelled())
+          return
+      }
       endWait()
       const stay = visit = new AbortController()
       const found = findContainers(containers)
@@ -414,7 +420,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   // Any other place ends the wait for a section, also a query link or a link that is refused
   const endMoves = (to: RouteLocationNormalized, from: RouteLocationNormalized) => {
     if (to.fullPath !== from.fullPath)
-      moves?.stop()
+      moves?.cancelJump()
   }
   // the old page is still on screen
   router.beforeEach((to, from) => {

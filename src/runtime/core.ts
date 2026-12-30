@@ -170,6 +170,7 @@ function stopAnchoring(elements: Iterable<Element>, signal: AbortSignal) {
 export interface Moves {
   /** Only a scroll supersedes the initial position as well as the late jump. */
   readonly moved: boolean
+  cancelJump: () => void
   signal: AbortSignal
   stop: () => void
   /** Stops when an element isn't where it was, before its scroll event tells. */
@@ -178,11 +179,18 @@ export interface Moves {
   accept: (containers: readonly ScrollContainer[]) => void
 }
 
-/** Its signal aborts at the first input, focus move or scroll, by the reader or by the app. */
+/** Keep tracking scrolls until the initial write, even if focus has cancelled the late jump. */
 export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
   const moves = new AbortController()
   let moved = false
   const stop = () => moves.abort()
+  let accepted = false
+  let cancelled = false
+  const cancelJump = () => {
+    cancelled = true
+    if (accepted)
+      stop()
+  }
   signal?.addEventListener('abort', stop, { signal: moves.signal })
   abortOnInput(moves)
   // Where each scroller was. One that isn't here was at its start.
@@ -224,8 +232,8 @@ export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
     observer.disconnect()
     places.clear()
   })
-  window.addEventListener('click', stop, { capture: true, signal: moves.signal })
-  window.addEventListener('focusin', stop, { capture: true, signal: moves.signal })
+  window.addEventListener('click', cancelJump, { capture: true, signal: moves.signal })
+  window.addEventListener('focusin', cancelJump, { capture: true, signal: moves.signal })
   window.addEventListener('scroll', ({ target }) => {
     const element = target === document ? document.scrollingElement : target
     if (element instanceof Element) {
@@ -240,6 +248,7 @@ export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
     }
   }, { capture: true, passive: true, signal: moves.signal })
   return {
+    cancelJump,
     get moved() { return moved },
     signal: moves.signal,
     stop,
@@ -247,15 +256,23 @@ export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
       compareKnown()
       scrolled().forEach(compare)
     },
-    accept: containers => containers.forEach(({ element }) => record(element)),
+    accept(containers) {
+      if (moves.signal.aborted)
+        return
+      accepted = true
+      if (cancelled)
+        stop()
+      else
+        containers.forEach(({ element }) => record(element))
+    },
   }
 }
 
 /** Scrolls to a section once it is added to the page, unless something moved before. */
 function awaitSection(id: string, settle: number, moves: Moves, written: readonly ScrollContainer[]) {
+  moves.accept(written)
   if (moves.signal.aborted)
     return
-  moves.accept(written)
   let frame: number | undefined
   const observer = new MutationObserver((records) => {
     const target = document.getElementById(id)

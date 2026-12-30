@@ -956,6 +956,10 @@ for (const [name, move] of Object.entries({
   'page scroll': () => {
     document.querySelector('[data-scroll-root]')!.scrollTop = 120
   },
+  'focus followed by a scroll': () => {
+    document.querySelector<HTMLElement>('nav a')!.focus({ preventScroll: true })
+    document.querySelector('[data-scroll-root]')!.scrollTop = 120
+  },
   'same-frame scroll': () => {
     const nav = document.querySelector('nav')!
     nav.scrollTop = 40
@@ -976,7 +980,7 @@ for (const [name, move] of Object.entries({
     test(`9. a ${name} that ${early ? 'comes before the page is ready' : 'comes after the page opens'} ends the wait for a section`, async ({ page }) => {
       await open(page, '/long', 'Long')
       await page.addStyleTag({ content: 'nav { height: 100px; overflow: auto }' })
-      if (early && name === 'focus')
+      if (early && (name === 'focus' || name === 'same-frame scroll'))
         await scrollTo(page, 300)
       if (early) {
         // Runs once the route has changed and before the page renders
@@ -995,7 +999,8 @@ for (const [name, move] of Object.entries({
         await page.evaluate(move)
       }
       await expect(page.getByTestId('section-5')).toBeAttached()
-      await expectTop(page, name === 'page scroll' ? 120 : 0)
+      const initial = early && name === 'same-frame scroll' ? 300 : 0
+      await expectTop(page, name === 'page scroll' || name === 'focus followed by a scroll' ? 120 : initial)
     })
   }
 }

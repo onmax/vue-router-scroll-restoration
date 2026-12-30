@@ -384,6 +384,7 @@ test('a queued reset from the previous page does not cancel a shared position', 
   withGlobals(fakes, () => {
     jump(root, { top: 0, left: 0 })
     const moves = followMoves()
+    root.dispatchEvent(new Event('focusin'))
     root.dispatchEvent(new Event('scroll'))
     assert.equal(moves.moved, false)
     // An additional round trip to zero still cancels the jump.
