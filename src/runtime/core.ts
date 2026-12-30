@@ -274,10 +274,11 @@ export function awaitSection(id: string, settle: number, moves: Moves) {
     // An element that was there and gets the id later isn't the section arriving
     if (moves.cancelled || !target || !records.some(({ addedNodes }) => [...addedNodes].some(node => node.contains(target))))
       return
-    // Scroll events for a same-task round trip arrive before animation callbacks.
+    // A callback already queued for this frame can scroll away and back.
+    // Give its scroll event a chance to arrive before committing the jump.
     if (frame !== undefined)
       cancelAnimationFrame(frame)
-    frame = requestAnimationFrame(() => {
+    const commit = () => {
       frame = undefined
       if (moves.cancelled || document.getElementById(id) !== target)
         return
@@ -285,6 +286,9 @@ export function awaitSection(id: string, settle: number, moves: Moves) {
       if (!moves.signal.aborted)
         jumpToSection(target)
       moves.stop()
+    }
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(commit)
     })
   })
   observer.observe(document.body, { childList: true, subtree: true })

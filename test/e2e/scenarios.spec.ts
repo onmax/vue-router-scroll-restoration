@@ -1005,18 +1005,49 @@ for (const [name, move] of Object.entries({
   }
 }
 
-test('9. a scroll undone in the task that adds the section cancels the jump', async ({ page }) => {
-  await open(page, '/hash#added', 'Hash')
-  await page.addStyleTag({ content: 'nav { height: 100px; overflow: auto }' })
-  await page.waitForTimeout(400)
-  await page.evaluate(() => {
-    const nav = document.querySelector('nav')!
-    nav.scrollTop = 40
-    nav.scrollTop = 0
-    document.querySelector('[data-testid="section-encoded"]')!.insertAdjacentHTML('beforeend', '<div style="margin-top:400px" id="added">Added</div>')
+test('9. an overtaken navigation cannot cancel the next page’s late section', async ({ page }) => {
+  await open(page, '/long', 'Long')
+  await page.evaluate(async () => {
+    const root: Element & { __vue_app__?: App } = document.querySelector('#app, #__nuxt')!
+    const router = root.__vue_app__!.config.globalProperties.$router
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      const remove = router.beforeResolve(() => {
+        remove()
+        resolve()
+        return new Promise<void>(resume => release = resume)
+      })
+    })
+    const older = router.push('/other')
+    await blocked
+    await router.push('/hash?late#section-5')
+    release()
+    await older
   })
-  await expectTop(page, 0)
+  await expect(page.getByTestId('section-5')).toBeAttached()
+  await expect.poll(() => page.locator(root).evaluate(el => el.scrollTop)).toBeGreaterThan(2000)
 })
+
+for (const timing of ['same task', 'animation callback']) {
+  test(`9. a scroll undone in the ${timing} before the section jump cancels it`, async ({ page }) => {
+    await open(page, '/hash#added', 'Hash')
+    await page.addStyleTag({ content: 'nav { height: 100px; overflow: auto }' })
+    await page.waitForTimeout(400)
+    await page.evaluate((timing) => {
+      const move = () => {
+        const nav = document.querySelector('nav')!
+        nav.scrollTop = 40
+        nav.scrollTop = 0
+      }
+      if (timing === 'same task')
+        move()
+      else
+        requestAnimationFrame(move)
+      document.querySelector('[data-testid="section-encoded"]')!.insertAdjacentHTML('beforeend', '<div style="margin-top:400px" id="added">Added</div>')
+    }, timing)
+    await expectTop(page, 0)
+  })
+}
 
 test('9. a shared position survives replacement of the container with a missing hash', async ({ page }, info) => {
   test.skip(info.project.name.includes('-zero'), 'Replace the named layout container.')

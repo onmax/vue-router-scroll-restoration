@@ -439,7 +439,9 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   })
   router.afterEach((to, from, failure) => {
     // An app's own guard can refuse a link before the one above runs
-    endMoves(to, from)
+    // A superseded guard can finish after a newer visit has started.
+    if (!failure || from === router.currentRoute.value)
+      endMoves(to, from)
     if (!failure)
       navigated(to, from, popped === routerHistory.state)
   })
