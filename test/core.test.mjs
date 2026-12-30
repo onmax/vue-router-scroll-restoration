@@ -385,7 +385,8 @@ test('a queued reset from the previous page does not cancel a shared position', 
   }
   withGlobals(fakes, () => {
     jump(root, { top: 0, left: 0 })
-    const moves = followMoves()
+    const visit = new AbortController()
+    const moves = followMoves(visit.signal)
     moves.accept([{ id: 'list', element: root }])
     root.dispatchEvent(new Event('focusout'))
     assert.equal(moves.cancelled, true)
@@ -396,6 +397,7 @@ test('a queued reset from the previous page does not cancel a shared position', 
     root.dispatchEvent(new Event('scroll'))
     assert.equal(moves.moved, true)
 
+    visit.abort()
     const section = { parentElement: root, scrollIntoView: () => root.scrollTop = 500 }
     globalThis.document.getElementById = () => section
     restoreScroll([], undefined, '#section')
@@ -403,5 +405,36 @@ test('a queued reset from the previous page does not cancel a shared position', 
     root.dispatchEvent(new Event('scroll'))
     assert.equal(next.moved, false)
     next.stop()
+  })
+})
+
+test('a same-frame nav scroll keeps the page anchored at its offset until navigation', () => {
+  class Scroller extends EventTarget {
+    style = { overflowAnchor: 'auto' }
+    scrollTop = 0
+    scrollLeft = 0
+  }
+  const nav = new Scroller()
+  const page = new Scroller()
+  page.scrollTop = 300
+  withGlobals({
+    Element: Scroller,
+    HTMLElement: Scroller,
+    window: nav,
+    document: { querySelectorAll: () => [nav, page] },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+  }, () => {
+    const visit = new AbortController()
+    const moves = followMoves(visit.signal)
+    nav.scrollTop = 40
+    nav.scrollTop = 0
+    nav.dispatchEvent(new Event('scroll'))
+    assert.equal(moves.moved, true)
+    assert.equal(page.style.overflowAnchor, 'none')
+    visit.abort()
+    assert.equal(page.style.overflowAnchor, 'auto')
   })
 })

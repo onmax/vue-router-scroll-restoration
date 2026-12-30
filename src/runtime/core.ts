@@ -206,22 +206,24 @@ export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
     places.set(element, { left: element.scrollLeft, top: element.scrollTop })
   // The browser's own adjustment while the page is replaced would look like a scroll
   stopAnchoring(places.keys(), moves.signal)
+  const cancelOnScroll = (element: Element) => {
+    moved = true
+    // A scroll elsewhere also preserves the page offset when late content loads above it.
+    const hold = new AbortController()
+    stopAnchoring([...places.keys(), element], hold.signal)
+    const release = () => hold.abort()
+    const timer = setTimeout(release, settle)
+    signal?.addEventListener('abort', release, { signal: hold.signal })
+    hold.signal.addEventListener('abort', () => clearTimeout(timer))
+    stop()
+  }
   const compare = (element: Element) => {
     if (moves.signal.aborted)
       return
     if (unmoved(element, places.get(element) ?? { left: 0, top: 0 }))
       record(element)
-    else {
-      moved = true
-      // Cancelling the jump must not let late content shift this app scroll.
-      const hold = new AbortController()
-      stopAnchoring([element], hold.signal)
-      const release = () => hold.abort()
-      const timer = setTimeout(release, settle)
-      signal?.addEventListener('abort', release, { signal: hold.signal })
-      hold.signal.addEventListener('abort', () => clearTimeout(timer))
-      stop()
-    }
+    else
+      cancelOnScroll(element)
   }
   const compareKnown = () => [...places.keys()].filter(element => element.isConnected).forEach(compare)
   const observer = new MutationObserver(compareKnown)
@@ -240,10 +242,8 @@ export function followMoves(signal?: AbortSignal, settle = 3000): Moves {
       // A round trip within one frame reports only the final position.
       const queued = pendingJumps.get(element)
       pendingJumps.delete(element)
-      if (!expected.delete(element) && !(queued && reached(element, queued))) {
-        moved = true
-        stop()
-      }
+      if (!moved && !expected.delete(element) && !(queued && reached(element, queued)))
+        cancelOnScroll(element)
     }
   }, { capture: true, passive: true, signal: moves.signal })
   return {
