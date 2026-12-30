@@ -212,8 +212,15 @@ export function restoreTracked(
       // browser doesn't tell that from an app scroll in the same frame; one that follows user input
       // has already ended the restore. Any other move away from the last applied position belongs to
       // the app or the user.
-      const back = short(element.scrollTop, item.applied.top) || short(element.scrollLeft, item.applied.left)
-      if ((resized && reached(element, item.applied)) || (shortened && back) || clamped(element, position)) {
+      // A clamp on one axis must not overwrite an app scroll on the other.
+      const canRetry = (offset: number, desired: number, applied: number, limit: number) =>
+        Math.abs(offset - desired) < 1
+        || (resized && Math.abs(offset - applied) < 1)
+        || (shortened && short(offset, applied))
+        || (short(offset, desired) && !short(offset, limit))
+      const vertical = canRetry(element.scrollTop, position.top, item.applied.top, element.scrollHeight - element.clientHeight)
+      const horizontal = canRetry(element.scrollLeft, position.left, item.applied.left, element.scrollWidth - element.clientWidth)
+      if (vertical && horizontal) {
         element.scrollTo(position)
         item.applied = { left: element.scrollLeft, top: element.scrollTop }
       }
@@ -311,12 +318,6 @@ export function createScrollStore(storageKey: string, limit = 100): ScrollStore 
 
 function reached(element: Element, { left, top }: ScrollPosition) {
   return Math.abs(element.scrollTop - top) < 1 && Math.abs(element.scrollLeft - left) < 1
-}
-
-/** The container scrolled as far as its content allows, short of the position. */
-function clamped(element: Element, { left, top }: ScrollPosition) {
-  return (short(element.scrollTop, top) && !short(element.scrollTop, element.scrollHeight - element.clientHeight))
-    || (short(element.scrollLeft, left) && !short(element.scrollLeft, element.scrollWidth - element.clientWidth))
 }
 
 /** Closer to the start than `position`. Right-to-left and reversed scrollers count down from 0. */

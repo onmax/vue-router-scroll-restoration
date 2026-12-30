@@ -323,6 +323,22 @@ test('6. a scroll by the app during a restore keeps its position as content grow
   await expectTop(page, 650)
 })
 
+test('6. a horizontal app scroll wins while a reversed vertical restore is clamped', async ({ page }) => {
+  await open(page, '/late', 'Late')
+  await page.addStyleTag({ content: `
+    [data-scroll-root] { display: flex; flex-direction: column-reverse; }
+    [data-scroll-root] > * { min-width: 200%; }
+  ` })
+  await lateContentArrived(page)
+  await scrollTo(page, -3500)
+  await navigate(page, 'other', 'Other')
+  await goBackTo(page, 'Late')
+  await expect(page.getByTestId('late-count')).toHaveText('40')
+  await page.locator(root).evaluate(el => el.scrollLeft = 100)
+  await lateContentArrived(page)
+  expect(await page.locator(root).evaluate(el => el.scrollLeft)).toBe(100)
+})
+
 test('6. a scroll by the app in the same frame as content growth keeps its position', async ({ page }) => {
   await restoreLong(page)
   await page.locator(root).evaluate((el) => {
