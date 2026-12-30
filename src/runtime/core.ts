@@ -195,9 +195,16 @@ export function restoreTracked(
     const horizontal = canRetry(element.scrollLeft, position.left, applied.left, element.scrollWidth - element.clientWidth)
     return vertical && horizontal
   }
+  // After input a smaller scroll range can still force the last write toward zero.
+  // Compare against that write, not the desired position the reader may now scroll to.
+  const clamped = (offset: number, previous: number, limit: number) =>
+    Math.abs(offset - previous) < 1 || (short(offset, previous) && Math.abs(offset) >= limit - 1)
+  const forcedClamp = ({ element, applied }: typeof targets[number]) =>
+    clamped(element.scrollTop, applied.top, element.scrollHeight - element.clientHeight)
+    && clamped(element.scrollLeft, applied.left, element.scrollWidth - element.clientWidth)
   let active = false
   const owns = (item: typeof targets[number]) =>
-    !item.released && (reached(item.element, item.applied) || (active && layoutClamp(item)))
+    !item.released && (reached(item.element, item.applied) || (active ? layoutClamp(item) : until && !until.aborted && forcedClamp(item)))
   if (settle === false || signal?.aborted || !settling.length)
     return () => targets.every(owns)
 
@@ -307,8 +314,10 @@ export function restoreTracked(
     scroller.addEventListener('scroll', () => {
       if (active)
         schedule()
-      else if (!reached(element, item.applied))
+      else if (!owns(item))
         release(item)
+      else
+        item.applied = { left: element.scrollLeft, top: element.scrollTop }
     }, { passive: true, signal: over.signal })
   }
   window.addEventListener('resize', schedule, { passive: true, signal: restore.signal })

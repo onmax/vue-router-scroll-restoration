@@ -218,9 +218,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     ready(to, from).then(async () => {
       const { signal } = controller
       const cancelled = () => {
-        // A named container keeps its saved position until the reader scrolls it. Without names,
-        // the page on screen counts once the wait is over.
-        if (signal.aborted && (!named || !snapshot))
+        // Input can cancel writes before readiness without moving any container.
+        if (signal.aborted && !snapshot)
           endWait()
         return signal.aborted
       }
@@ -354,8 +353,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
             // Capture can run synchronously before the observer sees a replacement.
             if (current && current.element !== item?.element && (!named || appPositioned(current.element)))
               continue
-            // After input nothing binds a container that appears, so its position is the reader's
-            if (position && (item ? item.ownsPosition() : named ? !signal.aborted || !current : !captured[id]))
+            if (position && (item ? item.ownsPosition() : named || !captured[id]))
               captured[id] = position
           }
         }
@@ -375,8 +373,19 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         })
         // Without names, a late insertion after input can still reveal a temporary binding that
         // needs to be undone before the deadline.
-        if (named)
-          signal.addEventListener('abort', () => observer.disconnect(), { signal: stay.signal })
+        if (named) {
+          signal.addEventListener('abort', () => {
+            observer.disconnect()
+            // Late panels no longer receive writes. Remember their first scroll even if
+            // the reader subsequently returns to zero before capture.
+            window.addEventListener('scroll', (event) => {
+              for (const { id, element } of resolve()) {
+                if (element === event.target && bound.get(id)?.element !== element)
+                  released.add(id)
+              }
+            }, { capture: true, passive: true, signal: stay.signal })
+          }, { signal: stay.signal })
+        }
         observer.observe(document.body, { childList: true, subtree: true, attributes: !!named })
       }
     })

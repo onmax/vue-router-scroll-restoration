@@ -424,6 +424,7 @@ test('6. cancelling readiness without scrolling keeps the saved position', async
   await expectTop(page, 0)
   await goBackTo(page, 'Long')
   await page.keyboard.press('Shift')
+  await page.waitForTimeout(1100) // Allow the cancelled ready hook to resolve.
   await goForwardTo(page, 'Other')
   await goBackTo(page, 'Long')
   await expectTop(page, 800)
@@ -584,7 +585,7 @@ test('7. a new navigation cancels a pending restore', async ({ page }) => {
   await expectTop(page, 800)
 })
 
-for (const mode of ['missing', 'late-mounted', 'replaced']) {
+for (const mode of ['missing', 'late-mounted', 'replaced', 'mounted after input']) {
   test(`7. Forward keeps the position of a ${mode} named container`, async ({ page }, info) => {
     test.skip(info.project.name.includes('-zero'), 'The panel is outside the routed page.')
     await open(page, '/long', 'Long')
@@ -606,7 +607,12 @@ for (const mode of ['missing', 'late-mounted', 'replaced']) {
       await panel.evaluate(el => el.remove())
     await goBackTo(page, 'Long')
     await expectTop(page, 1200)
-    if (mode !== 'missing') {
+    if (mode === 'mounted after input') {
+      await page.keyboard.press('Shift')
+      await mount()
+      expect(await panel.evaluate(el => el.scrollTop)).toBe(0)
+    }
+    else if (mode !== 'missing') {
       if (mode === 'replaced')
         await panel.evaluate(el => el.replaceWith(el.cloneNode(true)))
       else
@@ -624,6 +630,16 @@ for (const mode of ['missing', 'late-mounted', 'replaced']) {
     await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBe(500)
   })
 }
+
+test('7. a layout clamp after input keeps the saved position', async ({ page }) => {
+  await restoreLong(page)
+  await page.keyboard.press('Shift')
+  await setRowsShown(page, false)
+  await expectTop(page, 0)
+  await goForwardTo(page, 'Other')
+  await goBackTo(page, 'Long')
+  await expectTop(page, 1200)
+})
 
 test('7. capture preserves the target when content shrinks before the next frame', async ({ page }) => {
   await restoreLong(page)
