@@ -107,7 +107,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   let pendingCapture: { moved: Set<string>, snapshot: ScrollSnapshot | undefined, finish: () => void } | undefined
   let previous: Element[] = []
   let preservePending: PreservePending | undefined
-  let stopWatching: (() => void) | undefined
+  // Aborts when the reader leaves the page or its time to settle has passed; input doesn't abort it
+  let visit: AbortController | undefined
   const capture = () => {
     if (currentKey === undefined)
       return
@@ -163,8 +164,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     initialPage = first
     // Not before: a navigation that is refused or overtaken leaves the reader on this page
     restoring?.abort()
-    stopWatching?.()
-    preservePending = undefined
+    visit?.abort()
     pendingCapture?.finish()
     const scrollToTop = to.meta.scrollToTop
     // SAFETY: Both currentRoute and successful afterEach navigations have resolved lazy route components.
@@ -217,10 +217,14 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     }
     ready(to, from).then(async () => {
       const { signal } = controller
-      // A cancelled restore never applied its snapshot, even after readiness.
-      if (signal.aborted && !pendingCapture?.snapshot)
-        endWait()
-      if (signal.aborted)
+      const cancelled = () => {
+        // A named container keeps its saved position until the reader scrolls it. Without names,
+        // the page on screen counts once the wait is over.
+        if (signal.aborted && (!named || !snapshot))
+          endWait()
+        return signal.aborted
+      }
+      if (cancelled())
         return
       // Suspense may still be displaying the previous view after nextTick.
       if (!named && !scope().page && to.matched.length) {
@@ -241,16 +245,15 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
           observer.observe(document.body, { childList: true, subtree: true })
           check()
         })
-        if (signal.aborted)
+        if (cancelled())
           return
       }
       endWait()
-      preservePending = undefined
+      const stay = visit = new AbortController()
       const found = findContainers(containers)
       const restore = (targets: typeof found) => {
-        restoreTracked(targets, snapshot, hash, { signal, settle }, (pending) => {
-          if (!named || !signal.aborted)
-            preservePending = pending
+        restoreTracked(targets, snapshot, hash, { signal, settle, until: stay.signal }, (pending) => {
+          preservePending = pending
         })
       }
       if (named) {
@@ -301,9 +304,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         resolve: () => typeof found,
       ) {
         let preserveInitial: PreservePending | undefined
-        restoreTracked(present, snapshot, '', { signal, settle }, (pending) => {
-          if (!named || !signal.aborted)
-            preserveInitial = pending
+        restoreTracked(present, snapshot, '', { signal, settle, until: stay.signal }, (pending) => {
+          preserveInitial = pending
         })
         // A late sibling can take a placeholder's path while the original
         // element stays connected. Stop the old restore before rebinding it.
@@ -336,7 +338,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
               continue
             const local = new AbortController()
             const { scrollLeft: left, scrollTop: top } = element
-            const ownsPosition = restoreTracked([{ id, element }], snapshot, '', { signal: local.signal, settle: remaining })
+            const ownsPosition = restoreTracked([{ id, element }], snapshot, '', { signal, settle: remaining, until: local.signal })
             bound.set(id, { element, controller: local, left, top, ownsPosition })
           }
         }
@@ -352,7 +354,8 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
             // Capture can run synchronously before the observer sees a replacement.
             if (current && current.element !== item?.element && (!named || appPositioned(current.element)))
               continue
-            if (position && (item ? item.ownsPosition() : named || !captured[id]))
+            // After input nothing binds a container that appears, so its position is the reader's
+            if (position && (item ? item.ownsPosition() : named ? !signal.aborted || !current : !captured[id]))
               captured[id] = position
           }
         }
@@ -362,25 +365,18 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
             return
           bind(resolve(), remaining)
         })
-        const timer = setTimeout(stop, duration)
-        function cancelWrites() {
-          for (const item of bound.values())
-            item.controller.abort()
-        }
-        function stop() {
-          cancelWrites()
-          stopWatching = undefined
-          // Input stops writes. Keep unresolved named positions until capture.
-          if (!named || !signal.aborted)
-            preservePending = undefined
+        const timer = setTimeout(() => stay.abort(), duration)
+        stay.signal.addEventListener('abort', () => {
           clearTimeout(timer)
           observer.disconnect()
-          signal.removeEventListener('abort', named ? stop : cancelWrites)
-        }
-        // Input cancels writes, but a late insertion can still reveal a
-        // temporary binding that needs to be undone before the deadline.
-        stopWatching = stop
-        signal.addEventListener('abort', named ? stop : cancelWrites, { once: true })
+          preservePending = undefined
+          for (const item of bound.values())
+            item.controller.abort()
+        })
+        // Without names, a late insertion after input can still reveal a temporary binding that
+        // needs to be undone before the deadline.
+        if (named)
+          signal.addEventListener('abort', () => observer.disconnect(), { signal: stay.signal })
         observer.observe(document.body, { childList: true, subtree: true, attributes: !!named })
       }
     })

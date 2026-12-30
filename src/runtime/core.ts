@@ -151,13 +151,15 @@ export type PreservePending = (captured: ScrollSnapshot, bindings: readonly Scro
 
 /**
  * Whether the most recent write is still ours when a saved path moves.
+ * With `until`, input ends the restore but not its claim on a position: that lasts until the reader
+ * scrolls, the time to settle has passed or `until` aborts.
  * @internal
  */
 export function restoreTracked(
   containers: readonly ScrollContainer[],
   snapshot: ScrollSnapshot | undefined,
   hash: string,
-  { signal, settle = 3000 }: RestoreScrollOptions,
+  { signal, settle = 3000, until }: RestoreScrollOptions & { until?: AbortSignal },
   onPending?: (preserve: PreservePending | undefined) => void,
 ): () => boolean {
   const target = hash ? document.getElementById(hash.slice(1)) : null
@@ -204,8 +206,22 @@ export function restoreTracked(
   active = true
   restore.signal.addEventListener('abort', () => active = false)
   abortOnInput(restore)
-  const timer = setTimeout(() => restore.abort(), settle)
-  restore.signal.addEventListener('abort', () => clearTimeout(timer))
+  const over = new AbortController()
+  const end = () => {
+    restore.abort()
+    over.abort()
+  }
+  const timer = setTimeout(end, settle)
+  over.signal.addEventListener('abort', () => {
+    clearTimeout(timer)
+    onPending?.(undefined)
+  })
+  ;(until ?? restore.signal).addEventListener('abort', end, { signal: over.signal })
+  const release = (item: typeof targets[number]) => {
+    item.released = true
+    if (settling.every(({ released }) => released))
+      end()
+  }
   // Content that loads above a restored position can move it without changing the height. The
   // browser's scroll anchoring would follow that content, so it stays off while the restore settles.
   for (const element of new Set(settling.map(({ element }) => element))) {
@@ -245,11 +261,10 @@ export function restoreTracked(
         jump(element, position)
         item.applied = { left: element.scrollLeft, top: element.scrollTop }
       }
-      else
-        item.released = true
+      else {
+        release(item)
+      }
     }
-    if (settling.every(({ released }) => released))
-      restore.abort()
   }
   const schedule = () => pending ??= requestAnimationFrame(check)
 
@@ -281,14 +296,20 @@ export function restoreTracked(
     if (records.length)
       processRecords(records)
   }
-  for (const { element } of settling) {
+  for (const item of settling) {
+    const { element } = item
     resizes.observe(element)
     for (const child of element.children)
       resizes.observe(child)
     mutations.observe(element, { attributes: true, characterData: true, childList: true, subtree: true })
     // the document's scroller fires its scroll events on window
     const scroller = element === document.scrollingElement ? window : element
-    scroller.addEventListener('scroll', schedule, { passive: true, signal: restore.signal })
+    scroller.addEventListener('scroll', () => {
+      if (active)
+        schedule()
+      else if (!reached(element, item.applied))
+        release(item)
+    }, { passive: true, signal: over.signal })
   }
   window.addEventListener('resize', schedule, { passive: true, signal: restore.signal })
   restore.signal.addEventListener('abort', () => {
@@ -298,17 +319,14 @@ export function restoreTracked(
     mutations.disconnect()
   })
   schedule()
-  if (onPending) {
-    onPending((captured, bindings) => {
-      flush()
-      for (const item of settling) {
-        const current = bindings.find(({ id }) => id === item.id)
-        if ((!current || current.element === item.element) && owns(item))
-          captured[item.id] = item.position
-      }
-    })
-    restore.signal.addEventListener('abort', () => onPending(undefined))
-  }
+  onPending?.((captured, bindings) => {
+    flush()
+    for (const item of settling) {
+      const current = bindings.find(({ id }) => id === item.id)
+      if ((!current || current.element === item.element) && owns(item))
+        captured[item.id] = item.position
+    }
+  })
   return () => {
     flush()
     return targets.every(owns)

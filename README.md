@@ -162,9 +162,9 @@ Minified and gzipped with esbuild, `vue` and `vue-router` external:
 
 | Entry | min | min+gzip |
 | --- | --- | --- |
-| `vue-router-scroll-restoration` | 11.1 kB | 4.7 kB |
-| `vue-router-scroll-restoration/core` | 5.1 kB | 2.3 kB |
-| `vue-router-scroll-restoration/nuxt` (client plugin) | 11.7 kB | 4.9 kB |
+| `vue-router-scroll-restoration` | 11.4 kB | 4.7 kB |
+| `vue-router-scroll-restoration/core` | 5.2 kB | 2.3 kB |
+| `vue-router-scroll-restoration/nuxt` (client plugin) | 11.9 kB | 5.0 kB |
 
 Medians of 15 runs in Chromium against the production playgrounds:
 

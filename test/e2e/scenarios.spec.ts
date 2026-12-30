@@ -23,6 +23,8 @@ declare global {
     scenarioScrollTrace: ScrollSample[]
     scenarioTraceFrame: FrameRequestCallback
     scenarioFrames: number
+    /** Timers, scroll listeners and observers that a restore still holds. */
+    scenarioHeld: () => number[]
     scenarioSameDocument?: boolean
   }
 }
@@ -427,8 +429,7 @@ test('6. cancelling readiness without scrolling keeps the saved position', async
   await expectTop(page, 800)
 })
 
-test('6. input during settling preserves an untouched clamped container', async ({ page }, info) => {
-  test.skip(info.project.name.includes('-zero'), 'Named containers protect unresolved positions.')
+test('6. input during settling preserves an untouched clamped container', async ({ page }) => {
   await beginLateRestore(page)
   await expect(page.getByTestId('late-count')).toHaveText('40')
   await page.keyboard.press('Shift')
@@ -696,6 +697,94 @@ test('7. Forward before the page is ready keeps the position for the next Back',
   await goBackTo(page, 'Late')
   await lateContentArrived(page)
   await expectTop(page, 3500)
+})
+
+test('7. leaving with a click before the content is back keeps the window position', async ({ page }) => {
+  await open(page, '/long', 'Long')
+  await page.addStyleTag({ content: 'html, body { height: auto; min-height: var(--height, 2100px); } .layout { position: fixed; inset: 0; }' })
+  const windowTop = () => page.evaluate(() => Math.round(window.scrollY))
+  await page.evaluate(() => window.scrollTo(0, 900))
+  await expect.poll(windowTop).toBe(900)
+  await navigate(page, 'other', 'Other')
+  await expect.poll(windowTop).toBe(0)
+  await page.evaluate(() => document.documentElement.style.setProperty('--height', '1000px'))
+  await goBackTo(page, 'Long')
+  await expect.poll(windowTop).toBe(300)
+  // A real click: the input ends the restore before the navigation starts
+  await navigate(page, 'other', 'Other')
+  await expect.poll(windowTop).toBe(0)
+  await page.evaluate(() => document.documentElement.style.removeProperty('--height'))
+  await goBackTo(page, 'Long')
+  await expect.poll(windowTop).toBe(900)
+})
+
+test('7. leaving before the content is back keeps the place the reader chose', async ({ page }) => {
+  await beginLateRestore(page)
+  await expect(page.getByTestId('late-count')).toHaveText('40')
+  const top = () => page.locator(root).evaluate(el => Math.round(el.scrollTop))
+  const end = () => page.locator(root).evaluate(el => Math.round(el.scrollHeight - el.clientHeight))
+  await expect.poll(async () => await top() - await end()).toBe(0)
+  const chosen = await top()
+  await page.locator(root).hover()
+  // Away from the end of the short page and back to it
+  await page.mouse.wheel(0, -200)
+  await expect.poll(top).toBeLessThan(chosen - 100)
+  await page.mouse.wheel(0, 200)
+  await expect.poll(top).toBe(chosen)
+  await page.getByTestId('nav-other').click()
+  await expect(page.locator(title)).toHaveText('Other')
+  await goBackTo(page, 'Late')
+  await lateContentArrived(page)
+  await expectTop(page, chosen)
+})
+
+test('7. leaving the page ends its restore at once', async ({ page }) => {
+  // What a restore holds: timers as long as `settle`, scroll listeners and observers
+  await page.addInitScript(() => {
+    const timers = new Set<unknown>()
+    const listeners: AbortSignal[] = []
+    const observers = new Set<object>()
+    const { setTimeout, clearTimeout } = window
+    window.setTimeout = ((callback: () => void, delay?: number) => {
+      const timer = setTimeout(callback, delay)
+      if (delay === 3000)
+        timers.add(timer)
+      return timer
+    }) as typeof window.setTimeout
+    window.clearTimeout = (timer) => {
+      timers.delete(timer)
+      clearTimeout(timer)
+    }
+    const { addEventListener } = EventTarget.prototype
+    EventTarget.prototype.addEventListener = function (type, listener, options) {
+      if (type === 'scroll' && typeof options === 'object' && options.signal)
+        listeners.push(options.signal)
+      addEventListener.call(this, type, listener, options)
+    }
+    for (const { prototype } of [ResizeObserver, MutationObserver]) {
+      const { observe, disconnect } = prototype
+      prototype.observe = function (...args: [never, never]) {
+        // Playwright watches the document itself
+        if ((args[0] as Node) !== document)
+          observers.add(this)
+        observe.apply(this, args)
+      }
+      prototype.disconnect = function () {
+        observers.delete(this)
+        disconnect.call(this)
+      }
+    }
+    window.scenarioHeld = () => [timers.size, listeners.filter(signal => !signal.aborted).length, observers.size]
+  })
+  await beginLateRestore(page)
+  await expect(page.getByTestId('late-count')).toHaveText('40')
+  const [timers, listeners] = await page.evaluate(() => window.scenarioHeld())
+  expect(timers).toBeGreaterThan(0)
+  expect(listeners).toBeGreaterThan(0)
+  // Input ends the restore, and its position stays pending only while the page does
+  await page.keyboard.press('Shift')
+  await goForwardTo(page, 'Other')
+  await expect.poll(() => page.evaluate(() => window.scenarioHeld()), { timeout: 1000 }).toEqual([0, 0, 0])
 })
 
 test('8. query-only filter changes keep position', async ({ page }) => {
