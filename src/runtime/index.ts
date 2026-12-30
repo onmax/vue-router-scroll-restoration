@@ -175,8 +175,15 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
     const hash = (traverse || reload) && snapshot ? '' : to.hash
     // also while waiting for the page, which in Nuxt can take a while
     abortOnInput(controller)
-    if (named)
+    if (named) {
       waiting = controller
+      // Input calls the restore off, and a scroll after it makes the position the reader's own.
+      const moved = () => {
+        if (waiting === controller)
+          waiting = undefined
+      }
+      controller.signal.addEventListener('abort', () => window.addEventListener('scroll', moved, { capture: true, once: true, passive: true }), { once: true })
+    }
     ready(to, from).then(async () => {
       if (waiting === controller)
         waiting = undefined

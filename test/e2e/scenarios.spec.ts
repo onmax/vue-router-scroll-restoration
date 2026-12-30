@@ -405,6 +405,21 @@ test('6. user input cancels a pending restore', async ({ page }) => {
   }
 })
 
+test('6. a scroll before the page is ready is kept when you leave', async ({ page }) => {
+  await open(page, '/long?slow-ready', 'Long')
+  await scrollTo(page, 3000)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await page.goBack()
+  await expect(page.locator(title)).toHaveText('Long')
+  await page.keyboard.press('Shift')
+  await scrollTo(page, 700)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await goBackTo(page, 'Long')
+  await expectTop(page, 700)
+})
+
 test('6. a scroll by the app during a restore keeps its position as content grows', async ({ page }) => {
   await beginLateRestore(page)
   await expect(page.getByTestId('late-count')).toHaveText('40')

@@ -8,6 +8,7 @@ import { setupScrollRestoration } from '../src/runtime/index'
 import App from './App.vue'
 
 const waitForAsync = new URLSearchParams(location.search).has('wait-for-async')
+const slowReady = new URLSearchParams(location.search).has('slow-ready')
 const pages = import.meta.glob<Component>('../fixtures/pages/*.vue')
 
 function toRecord({ path, page, redirect, meta, children }: FixtureRoute): RouteRecordRaw {
@@ -41,6 +42,8 @@ if (import.meta.env.MODE !== 'without-restoration')
         containers: ['window', '[data-scroll-root]'],
         async ready(to) {
           await nextTick()
+          if (slowReady)
+            await new Promise(resolve => setTimeout(resolve, 1000))
           while (waitForAsync && to.path === '/async' && router.currentRoute.value.path === to.path && document.querySelector('[data-testid="title"]')?.textContent?.trim() !== 'Async')
             await new Promise(resolve => requestAnimationFrame(resolve))
         },
