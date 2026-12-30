@@ -217,7 +217,7 @@ export function restoreTracked(
         Math.abs(offset - desired) < 1
         || (resized && Math.abs(offset - applied) < 1)
         || (shortened && short(offset, applied))
-        || (Math.abs(offset) <= Math.abs(desired) - 1 && Math.abs(offset) >= limit - 1)
+        || (short(offset, desired) && Math.abs(offset) >= limit - 1)
       const vertical = canRetry(element.scrollTop, position.top, item.applied.top, element.scrollHeight - element.clientHeight)
       const horizontal = canRetry(element.scrollLeft, position.left, item.applied.left, element.scrollWidth - element.clientWidth)
       if (vertical && horizontal) {
@@ -327,5 +327,5 @@ function reached(element: Element, { left, top }: ScrollPosition) {
 
 /** Closer to the start than `position`. Right-to-left and reversed scrollers count down from 0. */
 function short(offset: number, position: number) {
-  return Math.abs(offset) < Math.abs(position) - 1
+  return Math.abs(offset) <= Math.abs(position) - 1
 }

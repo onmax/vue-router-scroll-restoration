@@ -208,6 +208,16 @@ test('4. late content restores in a reversed scroller', async ({ page }) => {
   await lateContentArrived(page)
   await expectTop(page, -3500)
   expect(await page.locator(root).evaluate(el => el.scrollLeft)).toBe(1)
+
+  // A same-frame loading state clamps both axes, including the one-pixel offset.
+  await page.locator(root).evaluate((el) => {
+    const rows = el.querySelector<HTMLElement>('.rows')!
+    rows.style.display = 'none'
+    void el.scrollTop
+    rows.style.display = ''
+  })
+  await expectTop(page, -3500)
+  expect(await page.locator(root).evaluate(el => el.scrollLeft)).toBe(1)
 })
 
 test('4. content that moves the saved position without changing the height restores', async ({ page }) => {
