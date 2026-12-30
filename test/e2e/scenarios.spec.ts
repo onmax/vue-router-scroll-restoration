@@ -374,6 +374,21 @@ test('7. a new navigation cancels a pending restore', async ({ page }) => {
   await expectTop(page, 800)
 })
 
+test('7. capture preserves the target when content shrinks before the next frame', async ({ page }) => {
+  await restoreLong(page)
+  const saved = await page.locator(root).evaluate((el) => {
+    const rows = el.querySelector<HTMLElement>('.rows')!
+    rows.style.display = 'none'
+    const clamped = el.scrollTop
+    window.dispatchEvent(new Event('pagehide'))
+    const entries = JSON.parse(sessionStorage.getItem('vue-router-scroll-restoration')!)
+    rows.style.display = ''
+    return { clamped, positions: Object.values(entries.at(-1)[1]) }
+  })
+  expect(saved.clamped).toBeLessThan(1200)
+  expect(saved.positions).toContainEqual({ left: 0, top: 1200 })
+})
+
 test('7. Forward while late content is settling keeps the target for the next Back', async ({ page }) => {
   await beginLateRestore(page)
   await expect(page.getByTestId('late-count')).toHaveText('40')

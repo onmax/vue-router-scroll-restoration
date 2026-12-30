@@ -176,14 +176,21 @@ export function restoreTracked(
   target?.scrollIntoView({ block: 'start' })
   // Nothing moves a container off its start, so only the others need to settle
   const settling = targets.filter(({ position }) => position.top !== 0 || position.left !== 0)
-  const owns = ({ element, released, applied }: typeof targets[number]) =>
-    !released && element.scrollTop === applied.top && element.scrollLeft === applied.left
+  const layoutClamp = ({ element, position, shortened, applied }: typeof targets[number]) => {
+    const back = element.scrollTop < applied.top - 1 || element.scrollLeft < applied.left - 1
+    return (shortened && back) || clamped(element, position)
+  }
+  let active = false
+  const owns = (item: typeof targets[number]) =>
+    !item.released && (reached(item.element, item.applied) || (active && layoutClamp(item)))
   const ownsPosition = () => targets.every(owns)
   if (settle === false || signal?.aborted || !settling.length)
     return ownsPosition
 
   const restore = new AbortController()
   signal?.addEventListener('abort', () => restore.abort(), { signal: restore.signal })
+  active = true
+  restore.signal.addEventListener('abort', () => active = false)
   abortOnInput(restore)
   if (onPending) {
     onPending((captured) => {
@@ -212,7 +219,7 @@ export function restoreTracked(
     for (const item of settling) {
       const { element, position } = item
       const resized = element.scrollHeight !== item.height || element.scrollWidth !== item.width
-      const shortened = item.shortened
+      const wasClamped = layoutClamp(item)
       item.height = element.scrollHeight
       item.width = element.scrollWidth
       item.shortened = false
@@ -224,8 +231,7 @@ export function restoreTracked(
       // browser doesn't tell that from an app scroll in the same frame; one that follows user input
       // has already ended the restore. Any other move away from the last applied position belongs to
       // the app or the user.
-      const back = element.scrollTop < item.applied.top - 1 || element.scrollLeft < item.applied.left - 1
-      if ((resized && reached(element, item.applied)) || (shortened && back) || clamped(element, position)) {
+      if ((resized && reached(element, item.applied)) || wasClamped) {
         element.scrollTo(position)
         item.applied = { left: element.scrollLeft, top: element.scrollTop }
       }
