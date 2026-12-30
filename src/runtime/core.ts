@@ -144,6 +144,11 @@ export function restoreScroll(
   restoreTracked(containers, snapshot, hash, options)
 }
 
+// A late binding can share a scroller with an already settling selector.
+const anchoring = new WeakMap<HTMLElement, { previous: string, count: number }>()
+
+export type PreservePending = (captured: ScrollSnapshot, bindings: readonly ScrollContainer[]) => void
+
 /**
  * Whether the most recent write is still ours when a saved path moves.
  * @internal
@@ -153,6 +158,7 @@ export function restoreTracked(
   snapshot: ScrollSnapshot | undefined,
   hash: string,
   { signal, settle = 3000 }: RestoreScrollOptions,
+  onPending?: (preserve: PreservePending | undefined) => void,
 ): () => boolean {
   const target = hash ? document.getElementById(hash.slice(1)) : null
   const targets = containers
@@ -161,6 +167,7 @@ export function restoreTracked(
       const position = snapshot?.[id] ?? { left: 0, top: 0 }
       jump(element, position)
       return {
+        id,
         element,
         position,
         applied: { left: element.scrollLeft, top: element.scrollTop },
@@ -174,13 +181,28 @@ export function restoreTracked(
   target?.scrollIntoView({ block: 'start' })
   // Nothing moves a container off its start, so only the others need to settle
   const settling = targets.filter(({ position }) => position.top !== 0 || position.left !== 0)
-  const ownsPosition = () => targets.every(({ element, released, applied }) =>
-    !released && element.scrollTop === applied.top && element.scrollLeft === applied.left)
+  const layoutClamp = ({ element, position, shortened, applied, height, width }: typeof targets[number]) => {
+    const resized = element.scrollHeight !== height || element.scrollWidth !== width
+    // A clamp on one axis must not overwrite an app scroll on the other.
+    const canRetry = (offset: number, desired: number, previous: number, limit: number) =>
+      Math.abs(offset - desired) < 1
+      || (resized && Math.abs(offset - previous) < 1)
+      || (shortened && short(offset, previous))
+      || (short(offset, desired) && Math.abs(offset) >= limit - 1)
+    const vertical = canRetry(element.scrollTop, position.top, applied.top, element.scrollHeight - element.clientHeight)
+    const horizontal = canRetry(element.scrollLeft, position.left, applied.left, element.scrollWidth - element.clientWidth)
+    return vertical && horizontal
+  }
+  let active = false
+  const owns = (item: typeof targets[number]) =>
+    !item.released && (reached(item.element, item.applied) || (active && layoutClamp(item)))
   if (settle === false || signal?.aborted || !settling.length)
-    return ownsPosition
+    return () => targets.every(owns)
 
   const restore = new AbortController()
   signal?.addEventListener('abort', () => restore.abort(), { signal: restore.signal })
+  active = true
+  restore.signal.addEventListener('abort', () => active = false)
   abortOnInput(restore)
   const timer = setTimeout(() => restore.abort(), settle)
   restore.signal.addEventListener('abort', () => clearTimeout(timer))
@@ -189,9 +211,17 @@ export function restoreTracked(
   for (const element of new Set(settling.map(({ element }) => element))) {
     if (!(element instanceof HTMLElement))
       continue
-    const previous = element.style.overflowAnchor
+    const state = anchoring.get(element) ?? { previous: element.style.overflowAnchor, count: 0 }
+    state.count++
+    anchoring.set(element, state)
     element.style.overflowAnchor = 'none'
-    restore.signal.addEventListener('abort', () => element.style.overflowAnchor = previous)
+    restore.signal.addEventListener('abort', () => {
+      state.count--
+      if (!state.count) {
+        anchoring.delete(element)
+        element.style.overflowAnchor = state.previous
+      }
+    })
   }
 
   let pending: number | undefined
@@ -199,8 +229,7 @@ export function restoreTracked(
     pending = undefined
     for (const item of settling) {
       const { element, position } = item
-      const resized = element.scrollHeight !== item.height || element.scrollWidth !== item.width
-      const shortened = item.shortened
+      const wasClamped = layoutClamp(item)
       item.height = element.scrollHeight
       item.width = element.scrollWidth
       item.shortened = false
@@ -212,15 +241,7 @@ export function restoreTracked(
       // browser doesn't tell that from an app scroll in the same frame; one that follows user input
       // has already ended the restore. Any other move away from the last applied position belongs to
       // the app or the user.
-      // A clamp on one axis must not overwrite an app scroll on the other.
-      const canRetry = (offset: number, desired: number, applied: number, limit: number) =>
-        Math.abs(offset - desired) < 1
-        || (resized && Math.abs(offset - applied) < 1)
-        || (shortened && short(offset, applied))
-        || (short(offset, desired) && Math.abs(offset) >= limit - 1)
-      const vertical = canRetry(element.scrollTop, position.top, item.applied.top, element.scrollHeight - element.clientHeight)
-      const horizontal = canRetry(element.scrollLeft, position.left, item.applied.left, element.scrollWidth - element.clientWidth)
-      if (vertical && horizontal) {
+      if (wasClamped) {
         jump(element, position)
         item.applied = { left: element.scrollLeft, top: element.scrollTop }
       }
@@ -237,7 +258,7 @@ export function restoreTracked(
   // resize. Observing only the children keeps the browser's per-frame resize checks small on large
   // pages; content that grows inside them resizes them too.
   const resizes = new ResizeObserver(schedule)
-  const mutations = new MutationObserver((records) => {
+  const processRecords = (records: MutationRecord[]) => {
     for (const { type, target: parent, addedNodes, removedNodes } of records) {
       for (const item of settling) {
         if (!item.element.contains(parent))
@@ -253,7 +274,13 @@ export function restoreTracked(
       }
     }
     schedule()
-  })
+  }
+  const mutations = new MutationObserver(processRecords)
+  const flush = () => {
+    const records = mutations.takeRecords()
+    if (records.length)
+      processRecords(records)
+  }
   for (const { element } of settling) {
     resizes.observe(element)
     for (const child of element.children)
@@ -271,7 +298,21 @@ export function restoreTracked(
     mutations.disconnect()
   })
   schedule()
-  return ownsPosition
+  if (onPending) {
+    onPending((captured, bindings) => {
+      flush()
+      for (const item of settling) {
+        const current = bindings.find(({ id }) => id === item.id)
+        if ((!current || current.element === item.element) && owns(item))
+          captured[item.id] = item.position
+      }
+    })
+    restore.signal.addEventListener('abort', () => onPending(undefined))
+  }
+  return () => {
+    flush()
+    return targets.every(owns)
+  }
 }
 
 /** Aborts `controller` on the first wheel, touch, pointer or key input. */

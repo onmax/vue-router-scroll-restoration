@@ -1,9 +1,9 @@
-import type { ScrollSnapshot } from './core'
+import type { PreservePending, ScrollSnapshot } from './core'
 import type { RouteLocationNormalized, RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import type { ComponentInternalInstance, ComponentPublicInstance, VNode } from 'vue'
 import { isVNode, nextTick } from 'vue'
 import { START_LOCATION } from 'vue-router'
-import { abortOnInput, belongsToPage, captureScroll, createScrollStore, findContainers, findPageContainers, jump, resolvePagePaths, restoreScroll, restoreTracked, WINDOW } from './core'
+import { abortOnInput, belongsToPage, captureScroll, createScrollStore, findContainers, findPageContainers, jump, resolvePagePaths, restoreTracked, WINDOW } from './core'
 
 export type { ScrollPosition, ScrollSnapshot } from './core'
 
@@ -106,7 +106,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
   let initialPage = true
   let pendingNamed: { moved: Set<string>, snapshot: ScrollSnapshot | undefined, finish: () => void } | undefined
   let previous: Element[] = []
-  let preservePending: ((captured: ScrollSnapshot) => void) | undefined
+  let preservePending: PreservePending | undefined
   let stopWatching: (() => void) | undefined
   const capture = () => {
     if (currentKey === undefined || (pendingNamed && !pendingNamed.moved.size))
@@ -133,7 +133,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
           captured[id] = position
       }
     }
-    preservePending?.(captured)
+    preservePending?.(captured, found)
     store.set(currentKey, captured)
   }
 
@@ -175,7 +175,7 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       return
 
     const controller = restoring = new AbortController()
-    if (!named && snapshot) {
+    if (snapshot) {
       // A second traversal can arrive before ready() or Suspense resolves.
       const pending = preservePending = (captured: ScrollSnapshot) => Object.assign(captured, snapshot)
       controller.signal.addEventListener('abort', () => {
@@ -240,8 +240,21 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
       }
       preservePending = undefined
       const found = findContainers(containers)
+      const restore = (targets: typeof found) => {
+        restoreTracked(targets, snapshot, hash, { signal, settle }, (pending) => {
+          preservePending = pending
+        })
+      }
       if (named) {
-        restoreScroll(found, snapshot, hash, { signal, settle })
+        // A loading view can replace even a selector that matched at ready().
+        const tracked = Object.keys(snapshot ?? {}).filter(id => id !== WINDOW && (snapshot?.[id]?.top || snapshot?.[id]?.left))
+        if (settle === false || !tracked.length || hash) {
+          restore(found)
+          return
+        }
+        const matches = (items: typeof found) => items.filter(({ id }) => tracked.includes(id))
+        watchContainers(found.filter(({ id }) => !tracked.includes(id)), tracked, matches(found), settle ?? 3000, () =>
+          matches(findContainers(containers)))
         return
       }
 
@@ -256,77 +269,109 @@ export function setupScrollRestoration(router: Router, options: ScrollRestoratio
         belongsToPage(element, page, roots) && (marked.has(id) || (element !== page && element.contains(page ?? null)) || leaving.includes(element))
       ))
       if (!ids.length || settle === false || hash) {
-        restoreScroll([...scoped, ...saved, ...resets], snapshot, hash, { signal, settle })
+        restore([...scoped, ...saved, ...resets])
         return
       }
 
       const initial = scoped.filter(({ id }) => !marked.has(id))
-      restoreScroll([...initial, ...resets], snapshot, '', { signal, settle })
-      // A late sibling can take a placeholder's path while the original
-      // element stays connected. Stop the old restore before rebinding it.
-      const duration = settle ?? 3000
-      const deadline = performance.now() + duration
-      const bound = new Map<string, { element: Element, controller: AbortController, left: number, top: number, ownsPosition: () => boolean }>()
-      function bind(matches: typeof saved, remaining: number) {
-        const next = new Map(matches.map(({ id, element }) => [id, element]))
-        for (const [id, old] of bound) {
-          if (next.get(id) === old.element)
-            continue
-          old.controller.abort()
-          bound.delete(id)
-          if (old.element.isConnected && old.ownsPosition())
-            jump(old.element, { left: old.left, top: old.top })
-        }
-        if (signal.aborted)
-          return
-        for (const [id, element] of next) {
-          if (bound.has(id))
-            continue
-          const local = new AbortController()
-          const { scrollLeft: left, scrollTop: top } = element
-          const ownsPosition = restoreTracked([{ id, element }], snapshot, '', { signal: local.signal, settle: remaining })
-          bound.set(id, { element, controller: local, left, top, ownsPosition })
-        }
-      }
-      bind([...saved, ...scoped.filter(({ id }) => marked.has(id))], duration)
-      preservePending = (captured) => {
-        for (const id of ids) {
-          const item = bound.get(id)
-          const position = snapshot?.[id]
-          if (position && (item ? item.ownsPosition() : !captured[id]))
-            captured[id] = position
-        }
-      }
-      const observer = new MutationObserver(() => {
-        const remaining = deadline - performance.now()
-        if (remaining <= 0)
-          return
+      const matchesNow = [...saved, ...scoped.filter(({ id }) => marked.has(id))]
+      watchContainers([...initial, ...resets], ids, matchesNow, settle ?? 3000, () => {
         const current = scope()
         const matches = resolvePagePaths(paths, current.page, current.roots)
         if (marked.size) {
           matches.push(...findContainers([]).filter(({ id, element }) =>
             marked.has(id) && belongsToPage(element, current.page, current.roots)))
         }
-        bind(matches, remaining)
+        return matches
       })
-      const timer = setTimeout(stop, duration)
-      function cancelWrites() {
-        for (const item of bound.values())
-          item.controller.abort()
+
+      function watchContainers(
+        present: typeof found,
+        trackedIds: string[],
+        firstMatches: typeof found,
+        duration: number,
+        resolve: () => typeof found,
+      ) {
+        let preserveInitial: PreservePending | undefined
+        restoreTracked(present, snapshot, '', { signal, settle }, (pending) => {
+          preserveInitial = pending
+        })
+        // A late sibling can take a placeholder's path while the original
+        // element stays connected. Stop the old restore before rebinding it.
+        const deadline = performance.now() + duration
+        const bound = new Map<string, { element: Element, controller: AbortController, left: number, top: number, ownsPosition: () => boolean }>()
+        const released = new Set<string>()
+        function appPositioned(element: Element) {
+          // A selector may already have applied a clamped offset before its alias appeared.
+          return (element.scrollLeft !== 0 || element.scrollTop !== 0)
+            && !Array.from(bound.values()).some(item => item.element === element && item.ownsPosition())
+        }
+        function bind(matches: typeof found, remaining: number) {
+          const next = new Map(matches.map(({ id, element }) => [id, element]))
+          for (const [id, old] of bound) {
+            if (next.get(id) === old.element)
+              continue
+            if (named && !old.ownsPosition())
+              released.add(id)
+            old.controller.abort()
+            bound.delete(id)
+            if (old.element.isConnected && old.ownsPosition())
+              jump(old.element, { left: old.left, top: old.top })
+          }
+          if (signal.aborted)
+            return
+          for (const [id, element] of next) {
+            if (named && matches !== firstMatches && !bound.has(id) && appPositioned(element))
+              released.add(id)
+            if (bound.has(id) || released.has(id))
+              continue
+            const local = new AbortController()
+            const { scrollLeft: left, scrollTop: top } = element
+            const ownsPosition = restoreTracked([{ id, element }], snapshot, '', { signal: local.signal, settle: remaining })
+            bound.set(id, { element, controller: local, left, top, ownsPosition })
+          }
+        }
+        bind(firstMatches, duration)
+        preservePending = (captured, bindings) => {
+          preserveInitial?.(captured, bindings)
+          for (const id of trackedIds) {
+            if (released.has(id))
+              continue
+            const item = bound.get(id)
+            const position = snapshot?.[id]
+            const current = bindings.find(binding => binding.id === id)
+            // Capture can run synchronously before the observer sees a replacement.
+            if (current && current.element !== item?.element && (!named || appPositioned(current.element)))
+              continue
+            if (position && (item ? item.ownsPosition() : named || !captured[id]))
+              captured[id] = position
+          }
+        }
+        const observer = new MutationObserver(() => {
+          const remaining = deadline - performance.now()
+          if (remaining <= 0)
+            return
+          bind(resolve(), remaining)
+        })
+        const timer = setTimeout(stop, duration)
+        function cancelWrites() {
+          for (const item of bound.values())
+            item.controller.abort()
+        }
+        function stop() {
+          cancelWrites()
+          stopWatching = undefined
+          preservePending = undefined
+          clearTimeout(timer)
+          observer.disconnect()
+          signal.removeEventListener('abort', named ? stop : cancelWrites)
+        }
+        // Input cancels writes, but a late insertion can still reveal a
+        // temporary binding that needs to be undone before the deadline.
+        stopWatching = stop
+        signal.addEventListener('abort', named ? stop : cancelWrites, { once: true })
+        observer.observe(document.body, { childList: true, subtree: true, attributes: !!named })
       }
-      function stop() {
-        cancelWrites()
-        stopWatching = undefined
-        preservePending = undefined
-        clearTimeout(timer)
-        observer.disconnect()
-        signal.removeEventListener('abort', cancelWrites)
-      }
-      // Input cancels writes, but a late insertion can still reveal a
-      // temporary binding that needs to be undone before the deadline.
-      stopWatching = stop
-      signal.addEventListener('abort', cancelWrites)
-      observer.observe(document.body, { childList: true, subtree: true })
     })
   }
 
