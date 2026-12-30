@@ -163,6 +163,20 @@ test('2. back restores', async ({ page }) => {
   await restoreLong(page)
 })
 
+test('2. back restores at once with smooth scrolling in the CSS', async ({ page }) => {
+  await open(page, '/long', 'Long')
+  await page.addStyleTag({ content: '[data-scroll-root] { scroll-behavior: smooth; }' })
+  await page.locator(root).evaluate(el => el.scrollTo({ top: 3000, behavior: 'instant' }))
+  await expectTop(page, 3000)
+  await navigate(page, 'other', 'Other')
+  await expectTop(page, 0)
+  await page.evaluate(() => window.scenarioScrollTrace = [])
+  await goBackTo(page, 'Long')
+  await expectTop(page, 3000)
+  const between = await page.evaluate(() => window.scenarioScrollTrace.filter(({ title, top }) => title === 'Long' && top && top < 2999))
+  expect(between).toEqual([])
+})
+
 test('3. forward restores', async ({ page }) => {
   await leaveLong(page)
   await expectTop(page, 0)

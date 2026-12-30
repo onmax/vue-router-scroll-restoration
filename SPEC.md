@@ -30,7 +30,7 @@ A Nuxt 4 dashboard built with Nuxt UI. The layout's `<div data-scroll-root class
 Each numbered scenario below is one Playwright test in the playground. A scenario is done when its test passes in Chromium and WebKit.
 
 1. **Push starts at the top.** Scroll the container, click a link to another page: the new page starts at `scrollTop` 0, also when you visited it before.
-2. **Back restores.** Then press Back: the first page comes back at its old position.
+2. **Back restores.** Then press Back: the first page comes back at its old position, at once, also when the app's CSS sets `scroll-behavior: smooth`.
 3. **Forward restores.** Then press Forward: the second page comes back at the position it had when you left it with Back.
 4. **Late content.** The page's table renders 300 ms and again 1500 ms after the route resolves. Back still lands on the saved position (it may jump, then settle).
 5. **Async page.** A page that `await`s data in `setup` (Suspense) restores after it renders, not before.
