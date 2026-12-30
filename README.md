@@ -71,7 +71,7 @@ setupScrollRestoration(router)
 
 - A new page starts at the top, or at the `#hash` target. A sidebar outside the page keeps its position.
 - Back and Forward restore the position each visit had, also after a reload.
-- A navigation that only changes the query, like a filter, keeps the position.
+- A link that only changes the query, like a filter, keeps the position. Back and Forward restore the one each entry had.
 - The position is re-applied while content loads, for up to 3 seconds.
 - Scrolling, touching, clicking or typing stops a pending restore, and so does a new navigation.
 - The window and any number of elements are tracked side by side.
